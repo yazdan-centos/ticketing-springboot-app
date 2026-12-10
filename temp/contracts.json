@@ -1,0 +1,70 @@
+{
+  "contracts": [
+    {
+      "id": 1,
+      "code": "CT-1405-001",
+      "title": "قرارداد پشتیبانی نرم‌افزار جامع",
+      "customerId": 1,
+      "startDate": "2026-03-21",
+      "endDate": "2027-03-20",
+      "sla": "PREMIUM",
+      "status": "ACTIVE",
+      "createdAt": "2026-03-15"
+    },
+    {
+      "id": 2,
+      "code": "CT-1405-002",
+      "title": "پشتیبانی سامانه بانکداری الکترونیک",
+      "customerId": 2,
+      "startDate": "2026-05-22",
+      "endDate": "2027-05-21",
+      "sla": "PREMIUM",
+      "status": "ACTIVE",
+      "createdAt": "2026-05-10"
+    },
+    {
+      "id": 3,
+      "code": "CT-1405-003",
+      "title": "نگهداری و توسعه پورتال سازمانی",
+      "customerId": 3,
+      "startDate": "2026-06-22",
+      "endDate": "2027-06-21",
+      "sla": "STANDARD",
+      "status": "ACTIVE",
+      "createdAt": "2026-06-12"
+    },
+    {
+      "id": 4,
+      "code": "CT-1404-010",
+      "title": "پشتیبانی سامانه انبار",
+      "customerId": 4,
+      "startDate": "2025-03-21",
+      "endDate": "2026-03-20",
+      "sla": "BASIC",
+      "status": "EXPIRED",
+      "createdAt": "2025-03-10"
+    },
+    {
+      "id": 5,
+      "code": "CT-1405-005",
+      "title": "پشتیبانی نرم‌افزار فروشگاهی",
+      "customerId": 5,
+      "startDate": "2026-04-21",
+      "endDate": "2027-04-20",
+      "sla": "BASIC",
+      "status": "SUSPENDED",
+      "createdAt": "2026-04-15"
+    },
+    {
+      "id": 6,
+      "code": "CT-1405-006",
+      "title": "خدمات پشتیبانی ۲۴ ساعته",
+      "customerId": 1,
+      "startDate": "2026-09-23",
+      "endDate": "2027-09-22",
+      "sla": "PREMIUM",
+      "status": "ACTIVE",
+      "createdAt": "2026-09-18"
+    }
+  ]
+}

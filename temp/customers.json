@@ -1,0 +1,54 @@
+{
+  "customers": [
+    {
+      "id": 1,
+      "name": "شرکت فناوران پارس",
+      "contactName": "علی رضایی",
+      "phone": "02188112233",
+      "email": "info@parsfanavaran.example.com",
+      "address": "تهران، خیابان ولیعصر، پلاک ۱۲۰",
+      "active": true,
+      "createdAt": "2026-02-10"
+    },
+    {
+      "id": 2,
+      "name": "بانک آینده‌سازان",
+      "contactName": "مریم احمدی",
+      "phone": "02122334455",
+      "email": "it@ayandehsazan.example.com",
+      "address": "تهران، میدان آرژانتین، برج آینده",
+      "active": true,
+      "createdAt": "2026-03-01"
+    },
+    {
+      "id": 3,
+      "name": "گروه صنعتی البرز",
+      "contactName": "حسین کریمی",
+      "phone": "02633445566",
+      "email": "support@alborz-group.example.com",
+      "address": "کرج، شهرک صنعتی البرز",
+      "active": true,
+      "createdAt": "2026-04-12"
+    },
+    {
+      "id": 4,
+      "name": "داروسازی سپهر",
+      "contactName": "نرگس موسوی",
+      "phone": "03136677889",
+      "email": "it@sepehr-pharma.example.com",
+      "address": "اصفهان، شهرک علمی تحقیقاتی",
+      "active": true,
+      "createdAt": "2025-01-20"
+    },
+    {
+      "id": 5,
+      "name": "فروشگاه‌های زنجیره‌ای افق",
+      "contactName": "رضا نظری",
+      "phone": "05138990011",
+      "email": "info@ofogstores.example.com",
+      "address": "مشهد، بلوار وکیل‌آباد",
+      "active": false,
+      "createdAt": "2025-06-05"
+    }
+  ]
+}

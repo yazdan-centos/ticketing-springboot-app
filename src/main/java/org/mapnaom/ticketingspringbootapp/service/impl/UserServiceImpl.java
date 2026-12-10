@@ -1,0 +1,73 @@
+package org.mapnaom.ticketingspringbootapp.service.impl;
+
+import org.mapnaom.ticketingspringbootapp.service.UserService;
+import org.mapnaom.ticketingspringbootapp.dto.auth.AuthUser;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.mapnaom.ticketingspringbootapp.dto.user.*;
+import org.mapnaom.ticketingspringbootapp.dto.common.PageResponse;
+import java.util.Map;
+import org.mapnaom.ticketingspringbootapp.repository.UserRepository;
+import org.mapnaom.ticketingspringbootapp.entity.User;
+import org.mapnaom.ticketingspringbootapp.mapper.UserMapper;
+import org.mapnaom.ticketingspringbootapp.repository.CustomerRepository;
+import org.mapnaom.ticketingspringbootapp.enums.Role;
+import org.mapnaom.ticketingspringbootapp.dto.permission.PermissionKey;
+import org.springframework.security.crypto.password.PasswordEncoder;
+
+@Service
+@Transactional
+@RequiredArgsConstructor
+public class UserServiceImpl implements UserService {
+    private final UserRepository repository;
+    private final UserMapper mapper;
+    private final CustomerRepository customers;
+    private final PasswordEncoder passwords;
+
+    @Override
+    @Transactional(readOnly = true)
+    public PageResponse<UserDto> list(AuthUser caller, Map<String, String> query) {
+        ListQuery q = new ListQuery(query);
+        var rows = repository.findAll().stream().map(mapper::toDto)
+                .filter(row -> (ServiceSupport.has(caller, PermissionKey.USERS_VIEW) || row.role() != Role.CUSTOMER)
+                        && q.active(row.active()) && q.exact("role", row.role())
+                        && q.search(row.username(), row.fullName(), row.email())).toList();
+        return q.page(rows, "id,asc");
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public UserDto get(AuthUser caller, long id) {
+        return mapper.toDto(ServiceSupport.get(repository, id));
+    }
+
+    @Override
+    public UserDto create(AuthUser caller, UserRequest request) {
+        return save(new User(), request);
+    }
+
+    @Override
+    public UserDto update(AuthUser caller, long id, UserRequest request) {
+        return save(ServiceSupport.get(repository, id), request);
+    }
+
+    private UserDto save(User row, UserRequest request) {
+        mapper.update(request, row);
+        row.setPhone(ServiceSupport.phone(request.phone(), false));
+        if (request.role() == Role.CUSTOMER && request.customerId() == null) throw ServiceSupport.invalid("مشتری الزامی است.");
+        row.setCustomer(request.role() == Role.CUSTOMER ? ServiceSupport.reference(customers, request.customerId()) : null);
+        if (row.getId() == null || request.password() != null && !request.password().isEmpty()) {
+            if (request.password() == null || request.password().length() < 6) throw ServiceSupport.invalid("گذرواژه کوتاه است.");
+            row.setPassword(passwords.encode(request.password()));
+        }
+        return mapper.toDto(repository.saveAndFlush(row));
+    }
+
+    @Override
+    public void delete(AuthUser caller, long id) {
+        if (caller.id() == id) throw ServiceSupport.conflict();
+        repository.delete(ServiceSupport.get(repository, id));
+        repository.flush();
+    }
+}

@@ -1,0 +1,55 @@
+package org.mapnaom.ticketingspringbootapp.service.impl;
+
+import org.mapnaom.ticketingspringbootapp.dto.auth.AuthUser;
+import org.mapnaom.ticketingspringbootapp.dto.permission.PermissionKey;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
+
+public final class ServiceSupport {
+    private ServiceSupport() {}
+
+    static boolean has(AuthUser caller, PermissionKey key) {
+        return caller.permissions().contains(key);
+    }
+
+    static <T> T get(JpaRepository<T, Long> repo, long id) {
+        return repo.findById(id).orElseThrow(ServiceSupport::missing);
+    }
+
+    static <T> T reference(JpaRepository<T, Long> repo, long id) {
+        return repo.findById(id).orElseThrow(() -> invalid("شناسه واردشده معتبر نیست."));
+    }
+
+    static ResponseStatusException missing() {
+        return new ResponseStatusException(HttpStatus.NOT_FOUND, "رکورد یافت نشد.");
+    }
+
+    static ResponseStatusException invalid(String message) {
+        return new ResponseStatusException(HttpStatus.BAD_REQUEST, message);
+    }
+
+    static ResponseStatusException conflict() {
+        return new ResponseStatusException(HttpStatus.CONFLICT, "این عملیات با اطلاعات موجود تداخل دارد.");
+    }
+
+    static String optional(String value) {
+        return value == null || value.isBlank() ? null : value.strip();
+    }
+
+    static String phone(String value, boolean allowLandline) {
+        String phone = optional(value);
+        if (phone == null) return null;
+        StringBuilder normalized = new StringBuilder();
+        phone.codePoints().filter(c -> !Character.isWhitespace(c)).forEach(c -> {
+            int digit = Character.digit(c, 10);
+            if (digit >= 0) normalized.append(digit);
+            else normalized.appendCodePoint(c);
+        });
+        String digits = normalized.toString();
+        if (!digits.matches("(?:\\+98|0)?9[0-9]{9}") && !(allowLandline && digits.matches("0[1-8][0-9]{9}"))) {
+            throw invalid("شماره تلفن معتبر نیست.");
+        }
+        return digits;
+    }
+}

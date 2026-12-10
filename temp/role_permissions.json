@@ -1,0 +1,56 @@
+{
+  "ADMIN": [
+    "dashboard.view",
+    "tickets.view",
+    "tickets.viewAll",
+    "tickets.create",
+    "tickets.edit",
+    "tickets.delete",
+    "tickets.assign",
+    "tickets.changeStatus",
+    "tickets.comment",
+    "tickets.internalNotes",
+    "users.view",
+    "users.manage",
+    "customers.view",
+    "customers.manage",
+    "contracts.view",
+    "contracts.manage",
+    "categories.view",
+    "categories.manage",
+    "permissions.manage"
+  ],
+  "MANAGER": [
+    "dashboard.view",
+    "tickets.view",
+    "tickets.viewAll",
+    "tickets.create",
+    "tickets.edit",
+    "tickets.assign",
+    "tickets.changeStatus",
+    "tickets.comment",
+    "tickets.internalNotes",
+    "users.view",
+    "customers.view",
+    "customers.manage",
+    "contracts.view",
+    "contracts.manage",
+    "categories.view"
+  ],
+  "EXPERT": [
+    "dashboard.view",
+    "tickets.view",
+    "tickets.edit",
+    "tickets.changeStatus",
+    "tickets.comment",
+    "tickets.internalNotes",
+    "customers.view",
+    "contracts.view"
+  ],
+  "CUSTOMER": [
+    "dashboard.view",
+    "tickets.view",
+    "tickets.create",
+    "tickets.comment"
+  ]
+}

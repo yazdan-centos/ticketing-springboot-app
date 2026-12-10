@@ -1,0 +1,30 @@
+package org.mapnaom.ticketingspringbootapp.service;
+
+import java.util.Map;
+import org.mapnaom.ticketingspringbootapp.dto.auth.AuthUser;
+import org.mapnaom.ticketingspringbootapp.dto.common.PageResponse;
+import org.mapnaom.ticketingspringbootapp.dto.ticket.AssignRequest;
+import org.mapnaom.ticketingspringbootapp.dto.ticket.CommentRequest;
+import org.mapnaom.ticketingspringbootapp.dto.ticket.StatusChangeRequest;
+import org.mapnaom.ticketingspringbootapp.dto.ticket.TicketCommentDto;
+import org.mapnaom.ticketingspringbootapp.dto.ticket.TicketDetail;
+import org.mapnaom.ticketingspringbootapp.dto.ticket.TicketDto;
+import org.mapnaom.ticketingspringbootapp.dto.ticket.TicketRequest;
+
+public interface TicketService {
+    PageResponse<TicketDto> list(AuthUser caller, Map<String, String> query);
+
+    TicketDetail get(AuthUser caller, long id);
+
+    TicketDetail create(AuthUser caller, TicketRequest request);
+
+    TicketDetail update(AuthUser caller, long id, TicketRequest request);
+
+    void delete(AuthUser caller, long id);
+
+    TicketDetail changeStatus(AuthUser caller, long id, StatusChangeRequest request);
+
+    TicketDetail assign(AuthUser caller, long id, AssignRequest request);
+
+    TicketCommentDto addComment(AuthUser caller, long id, CommentRequest request);
+}

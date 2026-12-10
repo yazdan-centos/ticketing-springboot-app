@@ -1,0 +1,88 @@
+{
+  "users": [
+    {
+      "id": 1,
+      "username": "admin",
+      "password": "admin123",
+      "fullName": "امیرحسین صادقی",
+      "role": "ADMIN",
+      "customerId": null,
+      "phone": "09121110001",
+      "active": true,
+      "email": "admin@ticketing.example.com",
+      "createdAt": "2026-01-15T09:00:00.000Z"
+    },
+    {
+      "id": 2,
+      "username": "manager",
+      "password": "manager123",
+      "fullName": "مهدی کاظمی",
+      "role": "MANAGER",
+      "customerId": null,
+      "phone": "09121110002",
+      "active": true,
+      "email": "manager@ticketing.example.com",
+      "createdAt": "2026-01-15T09:00:00.000Z"
+    },
+    {
+      "id": 3,
+      "username": "expert",
+      "password": "expert123",
+      "fullName": "زهرا حسینی",
+      "role": "EXPERT",
+      "customerId": null,
+      "phone": "09121110003",
+      "active": true,
+      "email": "expert@ticketing.example.com",
+      "createdAt": "2026-01-15T09:00:00.000Z"
+    },
+    {
+      "id": 4,
+      "username": "expert2",
+      "password": "expert123",
+      "fullName": "پیمان جلالی",
+      "role": "EXPERT",
+      "customerId": null,
+      "phone": "09121110004",
+      "active": true,
+      "email": "expert2@ticketing.example.com",
+      "createdAt": "2026-01-15T09:00:00.000Z"
+    },
+    {
+      "id": 5,
+      "username": "customer",
+      "password": "customer123",
+      "fullName": "علی رضایی",
+      "role": "CUSTOMER",
+      "customerId": 1,
+      "phone": "09121110005",
+      "active": true,
+      "email": "customer@ticketing.example.com",
+      "createdAt": "2026-01-15T09:00:00.000Z"
+    },
+    {
+      "id": 6,
+      "username": "customer2",
+      "password": "customer123",
+      "fullName": "مریم احمدی",
+      "role": "CUSTOMER",
+      "customerId": 2,
+      "phone": "09121110006",
+      "active": true,
+      "email": "customer2@ticketing.example.com",
+      "createdAt": "2026-01-15T09:00:00.000Z"
+    },
+    {
+      "id": 7,
+      "username": "customer3",
+      "password": "customer123",
+      "fullName": "حسین کریمی",
+      "role": "CUSTOMER",
+      "customerId": 3,
+      "phone": "09121110007",
+      "active": true,
+      "email": "customer3@ticketing.example.com",
+      "createdAt": "2026-01-15T09:00:00.000Z"
+    }
+  ]
+}

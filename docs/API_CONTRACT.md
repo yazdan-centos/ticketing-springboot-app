@@ -1,0 +1,1251 @@
+# Ticketing API contract
+
+Spring Boot 3.4 · Java 21 · React 18 client. All paths include `/api`. Send and receive JSON (`application/json`), except that 204 has an empty body. Examples are illustrative records. Path `{id}` is an integer resource ID, and `{role}` is a case-sensitive Role.
+
+## Wire conventions
+
+- Emit Gregorian `yyyy-MM-dd` for contract start/end (Java LocalDate) and ticket date filters. Emit UTC ISO-8601 instants for timestamps. Only the frontend converts to Jalali.
+- Protected routes take `Authorization: Bearer <JWT>`. Verify signature and expiration, resolve an active user by subject, then evaluate current permissions on every request. Effective permissions are (role defaults ∪ grants) − revokes, in catalogue order. An OR between keys grants either authority.
+- DECISION: Use all **19** keys in `src/types/permissions.ts`. The requested count of 15 describes the seeded manager's permissions, not the catalogue.
+
+| Module | Exact authorities in catalogue order |
+|---|---|
+| dashboard | `dashboard.view` |
+| tickets | `tickets.view`, `tickets.viewAll`, `tickets.create`, `tickets.edit`, `tickets.delete`, `tickets.assign`, `tickets.changeStatus`, `tickets.comment`, `tickets.internalNotes` |
+| users | `users.view`, `users.manage` |
+| customers | `customers.view`, `customers.manage` |
+| contracts | `contracts.view`, `contracts.manage` |
+| categories | `categories.view`, `categories.manage` |
+| permissions | `permissions.manage` |
+
+### Lists
+
+All paged routes apply visibility and filters (AND), then sort, then slice. Every query parameter is optional. Missing filters impose no restriction. The client drops null, empty and undefined values. `search` is a trimmed, case-insensitive substring on any of the fields listed in the endpoint. Other filters match exactly.
+
+| Parameter | Type and behavior |
+|---|---|
+| page | Zero-based integer, default 0. Clamp to [0, totalPages − 1]. |
+| size | Integer, default 10. Clamp to [1, 1000]. Client listAll fetches successive pages at size 1000. |
+| sort | One scalar response field and direction, e.g. `title,asc`. Default listed per endpoint. Omitted direction means asc. Numbers sort numerically, other values as Persian-locale text with null as empty string. |
+
+Map Spring Data results to `{content,page,size,totalElements,totalPages,first,last}`. Counts refer to filtered rows, before slicing. totalPages = max(1, ceil(totalElements/size)). Empty results return page 0 and both flags true. Return the clamped page index and effective size.
+
+DECISION: Preserve the mock's permissive query parsing. Nonnumeric page/size use defaults, nonnumeric ID filters and invalid booleans are ignored, and unknown enum filter values match no rows. Only lowercase true/false parse as booleans. Use stable ordering for unknown sort fields and asc for directions other than desc. Allowlist sort fields from the projected row.
+
+DECISION: Return 400 for fractional pagination and malformed date filters. Integer page metadata and real calendar dates give these otherwise unspecified inputs unambiguous semantics.
+
+### Errors
+
+All endpoint error lists use ApiError. The timestamp is the current instant, status is the HTTP status, error is its reason phrase, message is user-facing (use the corresponding Persian strings in `src/i18n/fa.ts`), and path is the resource path relative to /api without query. Include fieldErrors (field name → message) when available, including field-specific conflicts.
+
+```json
+{"timestamp":"2026-12-05T08:30:00.000Z","status":400,"error":"Bad Request","message":"اطلاعات واردشده معتبر نیست","path":"/contracts","fieldErrors":{"endDate":"تاریخ پایان باید بعد از تاریخ شروع باشد"}}
+```
+
+401 on protected routes covers missing, invalid or expired JWT and missing or disabled principal. 403 means the authenticated caller fails the endpoint access rule. 404 on scoped ticket routes covers both missing and invisible tickets. 409 covers the named uniqueness and deletion conflicts.
+
+DECISION: Use 400 for malformed JSON, incorrect body types, missing required fields, form validation and explicit mock validation failures. The DTO permits 422 Unprocessable Entity but no current handler emits it.
+
+### Request schemas
+
+Every listed property is required unless explicitly optional. Nullable properties accept JSON null. IDs are positive integers. Strings described with a maximum are trimmed and nonblank unless nullable. Enums are uppercase JSON strings. Role = ADMIN | MANAGER | EXPERT | CUSTOMER. Priority = LOW | MEDIUM | HIGH | URGENT. ContractStatus = ACTIVE | SUSPENDED | EXPIRED. SLA = BASIC | STANDARD | PREMIUM. TicketStatus values appear in the transition table.
+
+DECISION: Use the React form schemas for lengths and email/mobile validation where handlers only cast DTOs. Fields without a stated maximum have no application length cap. Accept seeded customer landline numbers on customer writes as well as the form's mobile format so existing records round-trip. For mobile validation convert digits to Latin and remove whitespace before matching `^(\\+98|0)?9\\d{9}$`.
+
+| Body | JSON fields and constraints |
+|---|---|
+| UserRequest | username string 3–40, ASCII letters/digits/underscore/dot/hyphen, trimmed and unique ignoring case. fullName string max 100. email trimmed valid email string. phone nullable mobile string (empty → null). role Role. active boolean. customerId nullable ID, existing customer required for CUSTOMER, stored null otherwise. password string required on POST (min 6), optional on PUT (omitted or empty preserves current, otherwise min 6). |
+| CustomerRequest | name string max 120. contactName string max 100. phone required phone string. email trimmed valid email string. address nullable string max 300 (empty → null). active boolean. |
+| ContractRequest | code string max 40, trimmed and unique ignoring case. title string max 150. customerId existing customer ID. startDate and endDate date strings, endDate ≥ startDate. sla SLA. status ContractStatus. |
+| CategoryRequest | name string max 80. description nullable string max 300 (empty → null). active boolean. |
+| TicketRequest | title string max 150. description string max 4000. priority Priority. categoryId existing category ID. customerId existing customer ID. contractId nullable ID of a contract belonging to the effective customer. assigneeId nullable active non-CUSTOMER user ID. Apply customer/assignee overrides before reference checks. |
+
+### Ticket scope and lifecycle
+
+A ticket is visible with `tickets.viewAll`, or if the caller created it, is assigned to it, or has a non-null customerId equal to its customerId. Apply the endpoint authority independently. Ticket.code is `TKT-` followed by 1000 + id. Resolve display names/codes from linked records. Every TicketDetail includes comments ordered oldest first. Include internal comments only with `tickets.internalNotes`. Comment author name and role are snapshots. Set createdAt and updatedAt on creation and advance updatedAt on edits, status changes, assignments and comments.
+
+Enforce TICKET_TRANSITIONS against the persisted status in the write transaction. Same-status requests fail.
+
+| Current | Allowed next |
+|---|---|
+| OPEN | IN_PROGRESS, WAITING_CUSTOMER, RESOLVED, CLOSED |
+| IN_PROGRESS | WAITING_CUSTOMER, RESOLVED, CLOSED |
+| WAITING_CUSTOMER | IN_PROGRESS, RESOLVED, CLOSED |
+| RESOLVED | IN_PROGRESS, CLOSED |
+| CLOSED | IN_PROGRESS |
+
+## Auth
+
+<details>
+<summary>POST /api/auth/login</summary>
+
+**Access** Public.  
+**Query** None.  
+**Body** username and password (required strings).
+
+Trim and case-fold username. Compare the password exactly. Token lifetime is in seconds.
+
+**Success 200**
+
+```json
+{
+  "accessToken": "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiI1In0.example-signature",
+  "tokenType": "Bearer",
+  "expiresIn": 28800,
+  "user": {
+    "id": 5,
+    "username": "customer",
+    "fullName": "Ali Rezaei",
+    "role": "CUSTOMER",
+    "customerId": 1,
+    "permissions": [
+      "dashboard.view",
+      "tickets.view",
+      "tickets.create",
+      "tickets.comment"
+    ]
+  }
+}
+```
+
+**ApiError** 400 invalid body. 401 invalid credentials. 403 valid credentials for disabled user.
+
+</details>
+
+<details>
+<summary>GET /api/auth/me</summary>
+
+**Access** JWT only.  
+**Query** None.  
+**Body** None.
+
+Return the current principal and effective authorities.
+
+**Success 200**
+
+```json
+{
+  "id": 5,
+  "username": "customer",
+  "fullName": "Ali Rezaei",
+  "role": "CUSTOMER",
+  "customerId": 1,
+  "permissions": [
+    "dashboard.view",
+    "tickets.view",
+    "tickets.create",
+    "tickets.comment"
+  ]
+}
+```
+
+**ApiError** 401.
+
+</details>
+
+## Dashboard
+
+<details>
+<summary>GET /api/dashboard/stats</summary>
+
+**Access** JWT + `dashboard.view`.  
+**Query** None.  
+**Body** None.
+
+Count visible tickets under Ticket scope. openTickets counts OPEN. unassignedTickets and assignedToMe exclude CLOSED. resolvedTickets counts RESOLVED plus CLOSED. Include zero buckets and the newest five visible tickets by createdAt descending. activeCustomers counts all active customers with `customers.view`, activeContracts counts all ACTIVE contracts with `contracts.view`. Return null independently for either missing authority.
+
+**Success 200**
+
+```json
+{
+  "totalTickets": 1,
+  "openTickets": 1,
+  "unassignedTickets": 1,
+  "assignedToMe": 0,
+  "resolvedTickets": 0,
+  "activeCustomers": null,
+  "activeContracts": null,
+  "byStatus": {
+    "OPEN": 1,
+    "IN_PROGRESS": 0,
+    "WAITING_CUSTOMER": 0,
+    "RESOLVED": 0,
+    "CLOSED": 0
+  },
+  "byPriority": {
+    "LOW": 0,
+    "MEDIUM": 0,
+    "HIGH": 1,
+    "URGENT": 0
+  },
+  "recentTickets": [
+    {
+      "id": 1,
+      "code": "TKT-1001",
+      "title": "Login loop",
+      "description": "Signing in returns me to the login page.",
+      "status": "OPEN",
+      "priority": "HIGH",
+      "categoryId": 4,
+      "categoryName": "Bug report",
+      "customerId": 1,
+      "customerName": "Pars Systems",
+      "contractId": 1,
+      "contractCode": "CT-1405-001",
+      "assigneeId": null,
+      "assigneeName": null,
+      "createdById": 5,
+      "createdByName": "Ali Rezaei",
+      "createdAt": "2026-12-05T08:30:00.000Z",
+      "updatedAt": "2026-12-05T08:30:00.000Z"
+    }
+  ]
+}
+```
+
+**ApiError** 401. 403.
+
+</details>
+
+## Tickets
+
+<details>
+<summary>GET /api/tickets</summary>
+
+**Access** JWT + `tickets.view`.  
+**Query** Paged (see Lists), sort default `createdAt,desc`. search on code, title, customerName. status TicketStatus, priority Priority, assigneeId/customerId/contractId/categoryId integer IDs, createdFrom/createdTo inclusive Gregorian dates compared to the UTC creation day.  
+**Body** None.
+
+Filter visible tickets before computing totals.
+
+**Success 200**
+
+```json
+{
+  "content": [
+    {
+      "id": 1,
+      "code": "TKT-1001",
+      "title": "Login loop",
+      "description": "Signing in returns me to the login page.",
+      "status": "OPEN",
+      "priority": "HIGH",
+      "categoryId": 4,
+      "categoryName": "Bug report",
+      "customerId": 1,
+      "customerName": "Pars Systems",
+      "contractId": 1,
+      "contractCode": "CT-1405-001",
+      "assigneeId": null,
+      "assigneeName": null,
+      "createdById": 5,
+      "createdByName": "Ali Rezaei",
+      "createdAt": "2026-12-05T08:30:00.000Z",
+      "updatedAt": "2026-12-05T08:30:00.000Z"
+    }
+  ],
+  "page": 0,
+  "size": 10,
+  "totalElements": 1,
+  "totalPages": 1,
+  "first": true,
+  "last": true
+}
+```
+
+**ApiError** 401. 403. 400 invalid pagination or date per Lists.
+
+</details>
+
+<details>
+<summary>GET /api/tickets/{id}</summary>
+
+**Access** JWT + `tickets.view`.  
+**Query** None.  
+**Body** None.
+
+Return visible ticket detail with filtered comments.
+
+**Success 200**
+
+```json
+{
+  "id": 1,
+  "code": "TKT-1001",
+  "title": "Login loop",
+  "description": "Signing in returns me to the login page.",
+  "status": "OPEN",
+  "priority": "HIGH",
+  "categoryId": 4,
+  "categoryName": "Bug report",
+  "customerId": 1,
+  "customerName": "Pars Systems",
+  "contractId": 1,
+  "contractCode": "CT-1405-001",
+  "assigneeId": null,
+  "assigneeName": null,
+  "createdById": 5,
+  "createdByName": "Ali Rezaei",
+  "createdAt": "2026-12-05T08:30:00.000Z",
+  "updatedAt": "2026-12-05T08:30:00.000Z",
+  "comments": []
+}
+```
+
+**ApiError** 401. 403. 404 missing or invisible ticket.
+
+</details>
+
+<details>
+<summary>POST /api/tickets</summary>
+
+**Access** JWT + `tickets.create`.  
+**Query** None.  
+**Body** TicketRequest (Request schemas).
+
+Use caller.customerId when non-null. Without `tickets.assign` force assigneeId to null. Set createdById to caller. Start OPEN if unassigned, otherwise IN_PROGRESS.
+
+**Success 201**
+
+```json
+{
+  "id": 1,
+  "code": "TKT-1001",
+  "title": "Login loop",
+  "description": "Signing in returns me to the login page.",
+  "status": "OPEN",
+  "priority": "HIGH",
+  "categoryId": 4,
+  "categoryName": "Bug report",
+  "customerId": 1,
+  "customerName": "Pars Systems",
+  "contractId": 1,
+  "contractCode": "CT-1405-001",
+  "assigneeId": null,
+  "assigneeName": null,
+  "createdById": 5,
+  "createdByName": "Ali Rezaei",
+  "createdAt": "2026-12-05T08:30:00.000Z",
+  "updatedAt": "2026-12-05T08:30:00.000Z",
+  "comments": []
+}
+```
+
+**ApiError** 401. 403. 400 invalid body. 400 missing category/customer, missing or mismatched contract, or invalid assignee.
+
+</details>
+
+<details>
+<summary>PUT /api/tickets/{id}</summary>
+
+**Access** JWT + `tickets.edit`.  
+**Query** None.  
+**Body** TicketRequest (Request schemas).
+
+Use caller.customerId when non-null. Without `tickets.assign` preserve current assignee. Preserve status, creation time and creator.
+
+**Success 200**
+
+```json
+{
+  "id": 1,
+  "code": "TKT-1001",
+  "title": "Login loop",
+  "description": "Signing in returns me to the login page.",
+  "status": "OPEN",
+  "priority": "HIGH",
+  "categoryId": 4,
+  "categoryName": "Bug report",
+  "customerId": 1,
+  "customerName": "Pars Systems",
+  "contractId": 1,
+  "contractCode": "CT-1405-001",
+  "assigneeId": null,
+  "assigneeName": null,
+  "createdById": 5,
+  "createdByName": "Ali Rezaei",
+  "createdAt": "2026-12-05T08:30:00.000Z",
+  "updatedAt": "2026-12-06T09:00:00.000Z",
+  "comments": []
+}
+```
+
+**ApiError** 401. 403. 400 invalid body. 404 missing or invisible ticket. 400 missing category/customer, missing or mismatched contract, or invalid assignee.
+
+</details>
+
+<details>
+<summary>DELETE /api/tickets/{id}</summary>
+
+**Access** JWT + `tickets.delete`.  
+**Query** None.  
+**Body** None.
+
+Delete the visible ticket and all its comments atomically.
+
+**Success 204** Empty body.
+
+**ApiError** 401. 403. 404 missing or invisible ticket.
+
+</details>
+
+<details>
+<summary>POST /api/tickets/{id}/status</summary>
+
+**Access** JWT + `tickets.changeStatus`.  
+**Query** None.  
+**Body** status (required TicketStatus string).
+
+Apply the Ticket scope and lifecycle transition table.
+
+**Success 200**
+
+```json
+{
+  "id": 1,
+  "code": "TKT-1001",
+  "title": "Login loop",
+  "description": "Signing in returns me to the login page.",
+  "status": "RESOLVED",
+  "priority": "HIGH",
+  "categoryId": 4,
+  "categoryName": "Bug report",
+  "customerId": 1,
+  "customerName": "Pars Systems",
+  "contractId": 1,
+  "contractCode": "CT-1405-001",
+  "assigneeId": null,
+  "assigneeName": null,
+  "createdById": 5,
+  "createdByName": "Ali Rezaei",
+  "createdAt": "2026-12-05T08:30:00.000Z",
+  "updatedAt": "2026-12-06T09:00:00.000Z",
+  "comments": []
+}
+```
+
+**ApiError** 401. 403. 400 invalid body. 404 missing or invisible ticket. 400 disallowed transition.
+
+</details>
+
+<details>
+<summary>POST /api/tickets/{id}/assign</summary>
+
+**Access** JWT + `tickets.assign`.  
+**Query** None.  
+**Body** assigneeId (required nullable ID).
+
+Null unassigns. Assigning a user moves OPEN to IN_PROGRESS. Other assignments and unassignments preserve status.
+
+**Success 200**
+
+```json
+{
+  "id": 1,
+  "code": "TKT-1001",
+  "title": "Login loop",
+  "description": "Signing in returns me to the login page.",
+  "status": "IN_PROGRESS",
+  "priority": "HIGH",
+  "categoryId": 4,
+  "categoryName": "Bug report",
+  "customerId": 1,
+  "customerName": "Pars Systems",
+  "contractId": 1,
+  "contractCode": "CT-1405-001",
+  "assigneeId": 3,
+  "assigneeName": "Zahra Hosseini",
+  "createdById": 5,
+  "createdByName": "Ali Rezaei",
+  "createdAt": "2026-12-05T08:30:00.000Z",
+  "updatedAt": "2026-12-06T09:00:00.000Z",
+  "comments": []
+}
+```
+
+**ApiError** 401. 403. 400 invalid body. 404 missing or invisible ticket. 400 unknown, inactive or CUSTOMER assignee (field assigneeId).
+
+</details>
+
+## Comments
+
+<details>
+<summary>POST /api/tickets/{id}/comments</summary>
+
+**Access** JWT + `tickets.comment`.  
+**Query** None.  
+**Body** body (required trimmed nonblank string, max 4000), internal (required boolean).
+
+Require `tickets.internalNotes` as well for internal=true. Set author from the caller and update parent updatedAt to the comment creation time.
+
+**Success 201**
+
+```json
+{
+  "id": 12,
+  "ticketId": 1,
+  "authorId": 5,
+  "authorName": "Ali Rezaei",
+  "authorRole": "CUSTOMER",
+  "body": "The issue persists in Firefox.",
+  "internal": false,
+  "createdAt": "2026-12-06T09:00:00.000Z"
+}
+```
+
+**ApiError** 401. 403. 400 invalid body. 404 missing or invisible ticket. 403 internal note without tickets.internalNotes.
+
+</details>
+
+## Users
+
+<details>
+<summary>GET /api/users</summary>
+
+**Access** JWT + `users.view` or `tickets.assign`.  
+**Query** Paged (see Lists), sort default `id,asc`. role Role, active boolean. search on fullName, username, email.  
+**Body** None.
+
+Without users.view exclude CUSTOMER users even when role is supplied.
+
+**Success 200**
+
+```json
+{
+  "content": [
+    {
+      "id": 5,
+      "username": "customer",
+      "fullName": "Ali Rezaei",
+      "role": "CUSTOMER",
+      "customerId": 1,
+      "email": "customer@ticketing.example.com",
+      "phone": null,
+      "active": true,
+      "customerName": "Pars Systems",
+      "createdAt": "2026-12-05T08:30:00.000Z"
+    }
+  ],
+  "page": 0,
+  "size": 10,
+  "totalElements": 1,
+  "totalPages": 1,
+  "first": true,
+  "last": true
+}
+```
+
+**ApiError** 401. 403. 400 invalid pagination per Lists.
+
+</details>
+
+<details>
+<summary>GET /api/users/{id}</summary>
+
+**Access** JWT + `users.view`.  
+**Query** None.  
+**Body** None.
+
+**Success 200**
+
+```json
+{
+  "id": 5,
+  "username": "customer",
+  "fullName": "Ali Rezaei",
+  "role": "CUSTOMER",
+  "customerId": 1,
+  "email": "customer@ticketing.example.com",
+  "phone": null,
+  "active": true,
+  "customerName": "Pars Systems",
+  "createdAt": "2026-12-05T08:30:00.000Z"
+}
+```
+
+**ApiError** 401. 403. 404 missing resource.
+
+</details>
+
+<details>
+<summary>POST /api/users</summary>
+
+**Access** JWT + `users.manage`.  
+**Query** None.  
+**Body** UserRequest (Request schemas).
+
+**Success 201**
+
+```json
+{
+  "id": 5,
+  "username": "customer",
+  "fullName": "Ali Rezaei",
+  "role": "CUSTOMER",
+  "customerId": 1,
+  "email": "customer@ticketing.example.com",
+  "phone": null,
+  "active": true,
+  "customerName": "Pars Systems",
+  "createdAt": "2026-12-05T08:30:00.000Z"
+}
+```
+
+**ApiError** 401. 403. 400 invalid body. 400 CUSTOMER missing valid customerId. 409 duplicate username (field username).
+
+</details>
+
+<details>
+<summary>PUT /api/users/{id}</summary>
+
+**Access** JWT + `users.manage`.  
+**Query** None.  
+**Body** UserRequest (Request schemas).
+
+Replace editable fields. Exclude the current record from uniqueness checks.
+
+**Success 200**
+
+```json
+{
+  "id": 5,
+  "username": "customer",
+  "fullName": "Ali Rezaei",
+  "role": "CUSTOMER",
+  "customerId": 1,
+  "email": "customer@ticketing.example.com",
+  "phone": null,
+  "active": true,
+  "customerName": "Pars Systems",
+  "createdAt": "2026-12-05T08:30:00.000Z"
+}
+```
+
+**ApiError** 401. 403. 400 invalid body. 404 missing resource. 400 CUSTOMER missing valid customerId. 409 duplicate username (field username).
+
+</details>
+
+<details>
+<summary>DELETE /api/users/{id}</summary>
+
+**Access** JWT + `users.manage`.  
+**Query** None.  
+**Body** None.
+
+Remove associated permission overrides on success.
+
+**Success 204** Empty body.
+
+**ApiError** 401. 403. 404 missing resource. 409 self-delete, ticket creator/assignee or comment author.
+
+</details>
+
+## Customers
+
+<details>
+<summary>GET /api/customers</summary>
+
+**Access** JWT + `customers.view`.  
+**Query** Paged (see Lists), sort default `id,asc`. active boolean. search on name, contactName, email.  
+**Body** None.
+
+**Success 200**
+
+```json
+{
+  "content": [
+    {
+      "id": 1,
+      "name": "Pars Systems",
+      "contactName": "Ali Rezaei",
+      "phone": "09121234567",
+      "email": "it@pars.example.com",
+      "address": null,
+      "active": true,
+      "createdAt": "2026-12-05T08:30:00.000Z"
+    }
+  ],
+  "page": 0,
+  "size": 10,
+  "totalElements": 1,
+  "totalPages": 1,
+  "first": true,
+  "last": true
+}
+```
+
+**ApiError** 401. 403. 400 invalid pagination per Lists.
+
+</details>
+
+<details>
+<summary>GET /api/customers/{id}</summary>
+
+**Access** JWT + `customers.view` or authenticated caller with customerId equal to {id}.  
+**Query** None.  
+**Body** None.
+
+**Success 200**
+
+```json
+{
+  "id": 1,
+  "name": "Pars Systems",
+  "contactName": "Ali Rezaei",
+  "phone": "09121234567",
+  "email": "it@pars.example.com",
+  "address": null,
+  "active": true,
+  "createdAt": "2026-12-05T08:30:00.000Z"
+}
+```
+
+**ApiError** 401. 403. 404 missing resource.
+
+</details>
+
+<details>
+<summary>POST /api/customers</summary>
+
+**Access** JWT + `customers.manage`.  
+**Query** None.  
+**Body** CustomerRequest (Request schemas).
+
+**Success 201**
+
+```json
+{
+  "id": 1,
+  "name": "Pars Systems",
+  "contactName": "Ali Rezaei",
+  "phone": "09121234567",
+  "email": "it@pars.example.com",
+  "address": null,
+  "active": true,
+  "createdAt": "2026-12-05T08:30:00.000Z"
+}
+```
+
+**ApiError** 401. 403. 400 invalid body.
+
+</details>
+
+<details>
+<summary>PUT /api/customers/{id}</summary>
+
+**Access** JWT + `customers.manage`.  
+**Query** None.  
+**Body** CustomerRequest (Request schemas).
+
+Replace editable fields. Exclude the current record from uniqueness checks.
+
+**Success 200**
+
+```json
+{
+  "id": 1,
+  "name": "Pars Systems",
+  "contactName": "Ali Rezaei",
+  "phone": "09121234567",
+  "email": "it@pars.example.com",
+  "address": null,
+  "active": true,
+  "createdAt": "2026-12-05T08:30:00.000Z"
+}
+```
+
+**ApiError** 401. 403. 400 invalid body. 404 missing resource.
+
+</details>
+
+<details>
+<summary>DELETE /api/customers/{id}</summary>
+
+**Access** JWT + `customers.manage`.  
+**Query** None.  
+**Body** None.
+
+**Success 204** Empty body.
+
+**ApiError** 401. 403. 404 missing resource. 409 referenced by user, contract or ticket.
+
+</details>
+
+## Contracts
+
+<details>
+<summary>GET /api/contracts</summary>
+
+**Access** JWT + `contracts.view` or `tickets.create`.  
+**Query** Paged (see Lists), sort default `id,asc`. customerId integer ID, status ContractStatus. search on code, title.  
+**Body** None.
+
+Without contracts.view return only contracts matching caller.customerId (none for an unlinked caller).
+
+**Success 200**
+
+```json
+{
+  "content": [
+    {
+      "id": 1,
+      "code": "CT-1405-001",
+      "title": "Software support",
+      "customerId": 1,
+      "customerName": "Pars Systems",
+      "startDate": "2026-03-21",
+      "endDate": "2027-03-20",
+      "sla": "PREMIUM",
+      "status": "ACTIVE",
+      "createdAt": "2026-12-05T08:30:00.000Z"
+    }
+  ],
+  "page": 0,
+  "size": 10,
+  "totalElements": 1,
+  "totalPages": 1,
+  "first": true,
+  "last": true
+}
+```
+
+**ApiError** 401. 403. 400 invalid pagination per Lists.
+
+</details>
+
+<details>
+<summary>GET /api/contracts/{id}</summary>
+
+**Access** JWT + `contracts.view`.  
+**Query** None.  
+**Body** None.
+
+**Success 200**
+
+```json
+{
+  "id": 1,
+  "code": "CT-1405-001",
+  "title": "Software support",
+  "customerId": 1,
+  "customerName": "Pars Systems",
+  "startDate": "2026-03-21",
+  "endDate": "2027-03-20",
+  "sla": "PREMIUM",
+  "status": "ACTIVE",
+  "createdAt": "2026-12-05T08:30:00.000Z"
+}
+```
+
+**ApiError** 401. 403. 404 missing resource.
+
+</details>
+
+<details>
+<summary>POST /api/contracts</summary>
+
+**Access** JWT + `contracts.manage`.  
+**Query** None.  
+**Body** ContractRequest (Request schemas).
+
+**Success 201**
+
+```json
+{
+  "id": 1,
+  "code": "CT-1405-001",
+  "title": "Software support",
+  "customerId": 1,
+  "customerName": "Pars Systems",
+  "startDate": "2026-03-21",
+  "endDate": "2027-03-20",
+  "sla": "PREMIUM",
+  "status": "ACTIVE",
+  "createdAt": "2026-12-05T08:30:00.000Z"
+}
+```
+
+**ApiError** 401. 403. 400 invalid body. 400 unknown customer or endDate before startDate. 409 duplicate code (field code).
+
+</details>
+
+<details>
+<summary>PUT /api/contracts/{id}</summary>
+
+**Access** JWT + `contracts.manage`.  
+**Query** None.  
+**Body** ContractRequest (Request schemas).
+
+Replace editable fields. Exclude the current record from uniqueness checks.
+
+**Success 200**
+
+```json
+{
+  "id": 1,
+  "code": "CT-1405-001",
+  "title": "Software support",
+  "customerId": 1,
+  "customerName": "Pars Systems",
+  "startDate": "2026-03-21",
+  "endDate": "2027-03-20",
+  "sla": "PREMIUM",
+  "status": "ACTIVE",
+  "createdAt": "2026-12-05T08:30:00.000Z"
+}
+```
+
+**ApiError** 401. 403. 400 invalid body. 404 missing resource. 400 unknown customer or endDate before startDate. 409 duplicate code (field code).
+
+</details>
+
+<details>
+<summary>DELETE /api/contracts/{id}</summary>
+
+**Access** JWT + `contracts.manage`.  
+**Query** None.  
+**Body** None.
+
+**Success 204** Empty body.
+
+**ApiError** 401. 403. 404 missing resource. 409 referenced by ticket.
+
+</details>
+
+## Categories
+
+<details>
+<summary>GET /api/categories</summary>
+
+**Access** JWT + `categories.view` or `tickets.create`.  
+**Query** Paged (see Lists), sort default `id,asc`. active boolean. search on name, description.  
+**Body** None.
+
+Without categories.view force active=true regardless of requested filter.
+
+**Success 200**
+
+```json
+{
+  "content": [
+    {
+      "id": 4,
+      "name": "Bug report",
+      "description": null,
+      "active": true
+    }
+  ],
+  "page": 0,
+  "size": 10,
+  "totalElements": 1,
+  "totalPages": 1,
+  "first": true,
+  "last": true
+}
+```
+
+**ApiError** 401. 403. 400 invalid pagination per Lists.
+
+</details>
+
+<details>
+<summary>GET /api/categories/{id}</summary>
+
+**Access** JWT + `categories.view`.  
+**Query** None.  
+**Body** None.
+
+**Success 200**
+
+```json
+{
+  "id": 4,
+  "name": "Bug report",
+  "description": null,
+  "active": true
+}
+```
+
+**ApiError** 401. 403. 404 missing resource.
+
+</details>
+
+<details>
+<summary>POST /api/categories</summary>
+
+**Access** JWT + `categories.manage`.  
+**Query** None.  
+**Body** CategoryRequest (Request schemas).
+
+**Success 201**
+
+```json
+{
+  "id": 4,
+  "name": "Bug report",
+  "description": null,
+  "active": true
+}
+```
+
+**ApiError** 401. 403. 400 invalid body.
+
+</details>
+
+<details>
+<summary>PUT /api/categories/{id}</summary>
+
+**Access** JWT + `categories.manage`.  
+**Query** None.  
+**Body** CategoryRequest (Request schemas).
+
+Replace editable fields. Exclude the current record from uniqueness checks.
+
+**Success 200**
+
+```json
+{
+  "id": 4,
+  "name": "Bug report",
+  "description": null,
+  "active": true
+}
+```
+
+**ApiError** 401. 403. 400 invalid body. 404 missing resource.
+
+</details>
+
+<details>
+<summary>DELETE /api/categories/{id}</summary>
+
+**Access** JWT + `categories.manage`.  
+**Query** None.  
+**Body** None.
+
+**Success 204** Empty body.
+
+**ApiError** 401. 403. 404 missing resource. 409 referenced by ticket.
+
+</details>
+
+## Permissions
+
+<details>
+<summary>GET /api/permissions/roles</summary>
+
+**Access** JWT + `permissions.manage`.  
+**Query** None.  
+**Body** None.
+
+DECISION: Return the four-role array directly in Role declaration order. Both permissionService.listRoles and the handler use this fixed-size array.
+
+**Success 200**
+
+```json
+[
+  {
+    "role": "ADMIN",
+    "permissions": [
+      "dashboard.view",
+      "tickets.view",
+      "tickets.viewAll",
+      "tickets.create",
+      "tickets.edit",
+      "tickets.delete",
+      "tickets.assign",
+      "tickets.changeStatus",
+      "tickets.comment",
+      "tickets.internalNotes",
+      "users.view",
+      "users.manage",
+      "customers.view",
+      "customers.manage",
+      "contracts.view",
+      "contracts.manage",
+      "categories.view",
+      "categories.manage",
+      "permissions.manage"
+    ]
+  },
+  {
+    "role": "MANAGER",
+    "permissions": [
+      "dashboard.view",
+      "tickets.view",
+      "tickets.viewAll",
+      "tickets.create",
+      "tickets.edit",
+      "tickets.assign",
+      "tickets.changeStatus",
+      "tickets.comment",
+      "tickets.internalNotes",
+      "users.view",
+      "customers.view",
+      "customers.manage",
+      "contracts.view",
+      "contracts.manage",
+      "categories.view"
+    ]
+  },
+  {
+    "role": "EXPERT",
+    "permissions": [
+      "dashboard.view",
+      "tickets.view",
+      "tickets.edit",
+      "tickets.changeStatus",
+      "tickets.comment",
+      "tickets.internalNotes",
+      "customers.view",
+      "contracts.view"
+    ]
+  },
+  {
+    "role": "CUSTOMER",
+    "permissions": [
+      "dashboard.view",
+      "tickets.view",
+      "tickets.create",
+      "tickets.comment"
+    ]
+  }
+]
+```
+
+**ApiError** 401. 403.
+
+</details>
+
+<details>
+<summary>PUT /api/permissions/roles/{role}</summary>
+
+**Access** JWT + `permissions.manage`.  
+**Query** None.  
+**Body** permissions (PermissionKey string array).
+
+Replace defaults. Drop unknown keys and duplicates, sort in catalogue order. DECISION: Treat omitted or null permission arrays as empty on both permission updates, matching the handlers’ nullish defaults.
+
+**Success 200**
+
+```json
+{
+  "role": "CUSTOMER",
+  "permissions": [
+    "dashboard.view",
+    "tickets.view",
+    "tickets.create",
+    "tickets.comment"
+  ]
+}
+```
+
+**ApiError** 401. 403. 400 invalid body. 404 unknown role. 400 ADMIN would lose permissions.manage.
+
+</details>
+
+<details>
+<summary>GET /api/permissions/users/{id}</summary>
+
+**Access** JWT + `permissions.manage`.  
+**Query** None.  
+**Body** None.
+
+Return current defaults, stored overrides and computed effective keys.
+
+**Success 200**
+
+```json
+{
+  "userId": 5,
+  "fullName": "Ali Rezaei",
+  "role": "CUSTOMER",
+  "rolePermissions": [
+    "dashboard.view",
+    "tickets.view",
+    "tickets.create",
+    "tickets.comment"
+  ],
+  "granted": [],
+  "revoked": [],
+  "effective": [
+    "dashboard.view",
+    "tickets.view",
+    "tickets.create",
+    "tickets.comment"
+  ]
+}
+```
+
+**ApiError** 401. 403. 404 missing resource.
+
+</details>
+
+<details>
+<summary>PUT /api/permissions/users/{id}</summary>
+
+**Access** JWT + `permissions.manage`.  
+**Query** None.  
+**Body** granted and revoked (PermissionKey string arrays).
+
+Replace both sets. Sanitize as for role updates. Keep grants outside the role defaults and revokes inside the defaults. Delete the override record when both are empty.
+
+**Success 200**
+
+```json
+{
+  "userId": 5,
+  "fullName": "Ali Rezaei",
+  "role": "CUSTOMER",
+  "rolePermissions": [
+    "dashboard.view",
+    "tickets.view",
+    "tickets.create",
+    "tickets.comment"
+  ],
+  "granted": [
+    "tickets.edit"
+  ],
+  "revoked": [],
+  "effective": [
+    "dashboard.view",
+    "tickets.view",
+    "tickets.create",
+    "tickets.edit",
+    "tickets.comment"
+  ]
+}
+```
+
+**ApiError** 401. 403. 400 invalid body. 404 missing resource. 400 attempted ADMIN revoke of permissions.manage.
+
+</details>
+
+## Seed data
+
+Use these active quick-fill accounts from `src/auth/demoAccounts.ts`. Seed password hashes that verify against the literal passwords below.
+
+| ID | Username | Role | Password | customerId |
+|---|---|---|---|---|
+| 1 | admin | ADMIN | admin123 | null |
+| 2 | manager | MANAGER | manager123 | null |
+| 3 | expert | EXPERT | expert123 | null |
+| 5 | customer | CUSTOMER | customer123 | 1 |
+
+Seed all related records from `src/mocks/seed.ts`, preserving IDs, dates, Persian text, activity flags and relationships. Include expert2 (4), customer2 (6) and customer3 (7). Initial counts are 7 users, 5 customers, 6 contracts, 6 categories, 14 tickets and 11 comments. Start sequences above seeded IDs. User overrides start empty.
+
+| Role | Initial permissions |
+|---|---|
+| ADMIN | Every catalogue key |
+| MANAGER | `dashboard.view`, `tickets.view`, `tickets.viewAll`, `tickets.create`, `tickets.edit`, `tickets.assign`, `tickets.changeStatus`, `tickets.comment`, `tickets.internalNotes`, `users.view`, `customers.view`, `customers.manage`, `contracts.view`, `contracts.manage`, `categories.view` |
+| EXPERT | `dashboard.view`, `tickets.view`, `tickets.edit`, `tickets.changeStatus`, `tickets.comment`, `tickets.internalNotes`, `customers.view`, `contracts.view` |
+| CUSTOMER | `dashboard.view`, `tickets.view`, `tickets.create`, `tickets.comment` |
+
+## Implementation checklist
+
+1. **Entities** — Model the records, foreign keys, nullable associations, dates and enums in [Request schemas](#request-schemas) and [Ticket scope and lifecycle](#ticket-scope-and-lifecycle). Use separate wire DTOs and exclude stored passwords.
+2. **Repositories** — Implement scoped queries, display-name projections, sorting and counts per [Lists](#lists) and [Dashboard](#dashboard). Enforce case-insensitive uniqueness and the deletion restrictions in each resource module.
+3. **Services** — Apply reference checks, transactional transitions, comment filtering, and override normalization per [Tickets](#tickets), [Comments](#comments) and [Permissions](#permissions).
+4. **Controllers** — Bind the documented methods, paths and DTOs. Map validation and business failures to [Errors](#errors). Verify response examples, status codes, empty deletes and page boundaries.
+5. **Security/JWT config** — Implement [Auth](#auth) and [Wire conventions](#wire-conventions). Exercise every authority alternative, row-scope exception, disabled account and hidden-note case.
+6. **Seed data** — Populate data.sql using [Seed data](#seed-data). Verify all four quick-fill logins and their effective authorities through /api/auth/me.
