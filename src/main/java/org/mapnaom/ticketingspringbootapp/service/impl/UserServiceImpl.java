@@ -3,6 +3,8 @@ package org.mapnaom.ticketingspringbootapp.service.impl;
 import org.mapnaom.ticketingspringbootapp.service.UserService;
 import org.mapnaom.ticketingspringbootapp.dto.auth.AuthUser;
 import lombok.RequiredArgsConstructor;
+import org.mapnaom.ticketingspringbootapp.repository.TicketRepository;
+import org.mapnaom.ticketingspringbootapp.repository.TicketCommentRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.mapnaom.ticketingspringbootapp.dto.user.*;
@@ -21,6 +23,8 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 @RequiredArgsConstructor
 public class UserServiceImpl implements UserService {
     private final UserRepository repository;
+    private final TicketRepository tickets;
+    private final TicketCommentRepository ticketComments;
     private final UserMapper mapper;
     private final CustomerRepository customers;
     private final PasswordEncoder passwords;
@@ -53,6 +57,8 @@ public class UserServiceImpl implements UserService {
     }
 
     private UserDto save(User row, UserRequest request) {
+        ServiceSupport.requireUnique(repository.idByUsername(request.username().strip()), row.getId(), "username");
+        ServiceSupport.requireUnique(repository.idByEmail(request.email().strip()), row.getId(), "email");
         mapper.update(request, row);
         row.setPhone(ServiceSupport.phone(request.phone(), false));
         if (request.role() == Role.CUSTOMER && request.customerId() == null) throw ServiceSupport.invalid("مشتری الزامی است.");
@@ -67,7 +73,9 @@ public class UserServiceImpl implements UserService {
     @Override
     public void delete(AuthUser caller, long id) {
         if (caller.id() == id) throw ServiceSupport.conflict();
-        repository.delete(ServiceSupport.get(repository, id));
+        var row = ServiceSupport.get(repository, id);
+        if (tickets.existsByCreatedByIdOrAssigneeId(id, id) || ticketComments.existsByAuthorId(id)) throw ServiceSupport.conflict();
+        repository.delete(row);
         repository.flush();
     }
 }

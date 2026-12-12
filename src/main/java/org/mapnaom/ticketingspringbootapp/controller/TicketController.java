@@ -1,17 +1,19 @@
 package org.mapnaom.ticketingspringbootapp.controller;
 
+import org.springframework.web.multipart.MultipartFile;
+import java.util.List;
 import jakarta.validation.Valid;
 import java.util.Map;
+import java.nio.charset.StandardCharsets;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.RequestPart;
 import lombok.RequiredArgsConstructor;
 import org.mapnaom.ticketingspringbootapp.dto.auth.AuthUser;
 import org.mapnaom.ticketingspringbootapp.dto.common.PageResponse;
-import org.mapnaom.ticketingspringbootapp.dto.ticket.AssignRequest;
-import org.mapnaom.ticketingspringbootapp.dto.ticket.CommentRequest;
-import org.mapnaom.ticketingspringbootapp.dto.ticket.StatusChangeRequest;
-import org.mapnaom.ticketingspringbootapp.dto.ticket.TicketCommentDto;
-import org.mapnaom.ticketingspringbootapp.dto.ticket.TicketDetail;
-import org.mapnaom.ticketingspringbootapp.dto.ticket.TicketDto;
-import org.mapnaom.ticketingspringbootapp.dto.ticket.TicketRequest;
+import org.mapnaom.ticketingspringbootapp.dto.ticket.*;
 import org.mapnaom.ticketingspringbootapp.service.TicketService;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -77,10 +79,30 @@ public class TicketController {
         return service.assign(caller, id, request);
     }
 
-    @PostMapping("/{id}/comments")
+    @PostMapping(value = "/{id}/comments", consumes = MediaType.APPLICATION_JSON_VALUE)
     @PreAuthorize("hasAuthority('tickets.comment') and (!#request.internal() or hasAuthority('tickets.internalNotes'))")
     @ResponseStatus(HttpStatus.CREATED)
     public TicketCommentDto addComment(@AuthenticationPrincipal AuthUser caller, @PathVariable long id, @Valid @RequestBody CommentRequest request) {
-        return service.addComment(caller, id, request);
+        return service.addComment(caller, id, request, List.of());
+    }
+
+    @PostMapping(value = "/{id}/comments", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("hasAuthority('tickets.comment')")
+    @ResponseStatus(HttpStatus.CREATED)
+    public TicketCommentDto addCommentWithFiles(@AuthenticationPrincipal AuthUser caller, @PathVariable long id,
+            @Valid @RequestPart("comment") CommentRequest request, @RequestPart("files") List<MultipartFile> files) {
+        return service.addComment(caller, id, request, files);
+    }
+
+    @GetMapping("/{id}/attachments/{attachmentId}/download")
+    @PreAuthorize("hasAuthority('tickets.view')")
+    public ResponseEntity<byte[]> download(@AuthenticationPrincipal AuthUser caller, @PathVariable long id,
+                                           @PathVariable long attachmentId) {
+        AttachmentDownload file = service.download(caller, id, attachmentId);
+        return ResponseEntity.ok().contentType(MediaType.APPLICATION_OCTET_STREAM)
+                .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment()
+                        .filename(file.fileName(), StandardCharsets.UTF_8).build().toString())
+                .header("X-Content-Type-Options", "nosniff")
+                .body(file.content());
     }
 }

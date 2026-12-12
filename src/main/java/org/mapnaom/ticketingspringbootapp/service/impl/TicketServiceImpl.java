@@ -1,5 +1,7 @@
 package org.mapnaom.ticketingspringbootapp.service.impl;
 
+import org.springframework.web.multipart.MultipartFile;
+import java.util.List;
 import org.mapnaom.ticketingspringbootapp.service.TicketService;
 import org.mapnaom.ticketingspringbootapp.dto.auth.AuthUser;
 import lombok.RequiredArgsConstructor;
@@ -21,6 +23,7 @@ import org.springframework.http.HttpStatus;
 @Transactional
 @RequiredArgsConstructor
 public class TicketServiceImpl implements TicketService {
+    private final CommentAttachmentRepository attachments;
     private final TicketRepository tickets;
     private final TicketCommentRepository comments;
     private final TicketMapper mapper;
@@ -43,10 +46,11 @@ public class TicketServiceImpl implements TicketService {
     }
 
     private TicketDetail detail(AuthUser caller, Ticket ticket) {
+        var files = attachments.list(ticket.getId(), ServiceSupport.has(caller, PermissionKey.TICKETS_INTERNAL_NOTES));
         var visibleComments = ticket.getComments().stream()
                 .filter(c -> !c.isInternal() || ServiceSupport.has(caller, PermissionKey.TICKETS_INTERNAL_NOTES))
                 .sorted(Comparator.comparing(TicketComment::getCreatedAt).thenComparing(TicketComment::getId))
-                .map(commentMapper::toDto).toList();
+                .map(comment -> commentMapper.toDto(comment, files.getOrDefault(comment.getId(), List.of()))).toList();
         return mapper.detail(mapper.toDto(ticket), visibleComments);
     }
 
@@ -82,7 +86,8 @@ public class TicketServiceImpl implements TicketService {
         long customerId = caller.customerId() == null ? request.customerId() : caller.customerId();
         ticket.setCustomer(ServiceSupport.reference(customers, customerId));
         ticket.setCategory(ServiceSupport.reference(categories, request.categoryId()));
-        Contract contract = request.contractId() == null ? null : ServiceSupport.reference(contracts, request.contractId());
+        Contract contract = request.contractId() == null ? null : contracts.lockById(request.contractId())
+                .orElseThrow(() -> ServiceSupport.invalid("شناسه واردشده معتبر نیست."));
         if (contract != null && contract.getCustomer().getId() != customerId) throw ServiceSupport.invalid("قرارداد متعلق به مشتری نیست.");
         ticket.setContract(contract);
         if (ServiceSupport.has(caller, PermissionKey.TICKETS_ASSIGN)) ticket.setAssignee(assignee(request.assigneeId()));
@@ -94,12 +99,18 @@ public class TicketServiceImpl implements TicketService {
     public TicketDetail create(AuthUser caller, TicketRequest request) {
         Ticket ticket = new Ticket();
         edit(caller, ticket, request);
-        ticket.setCreatedBy(users.getReferenceById(caller.id()));
+        ticket.setCreatedBy(ServiceSupport.reference(users, caller.id()));
         ticket.setStatus(ticket.getAssignee() == null ? TicketStatus.OPEN : TicketStatus.IN_PROGRESS);
         // The identity is assigned by PostgreSQL on insert. Replace this value in the same transaction.
-        ticket.setCode(UUID.randomUUID().toString().substring(0, 20));
+        String temporaryCode;
+        do {
+            temporaryCode = UUID.randomUUID().toString().substring(0, 20);
+        } while (tickets.existsByCode(temporaryCode));
+        ticket.setCode(temporaryCode);
         tickets.saveAndFlush(ticket);
-        ticket.setCode("TKT-" + (1000L + ticket.getId()));
+        String code = "TKT-" + (1000L + ticket.getId());
+        if (code.length() > 20 || tickets.existsByCode(code)) throw ServiceSupport.conflict();
+        ticket.setCode(code);
         tickets.flush();
         return detail(caller, ticket);
     }
@@ -146,14 +157,17 @@ public class TicketServiceImpl implements TicketService {
     }
 
     @Override
-    public TicketCommentDto addComment(AuthUser caller, long id, CommentRequest request) {
+    public TicketCommentDto addComment(AuthUser caller, long id, CommentRequest request, List<MultipartFile> files) {
         Ticket ticket = load(caller, id, true);
         if (request.internal() && !ServiceSupport.has(caller, PermissionKey.TICKETS_INTERNAL_NOTES)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "شما مجاز به انجام این عملیات نیستید.");
         }
+        if (files.size() > 5 || files.stream().anyMatch(file -> file.getSize() > 10L * 1024 * 1024)) {
+            throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE, "حداکثر پنج فایل و ده مگابایت برای هر فایل مجاز است.");
+        }
         TicketComment comment = new TicketComment();
         comment.setTicket(ticket);
-        comment.setAuthor(users.getReferenceById(caller.id()));
+        comment.setAuthor(ServiceSupport.reference(users, caller.id()));
         comment.setAuthorRole(caller.role());
         comment.setAuthorName(caller.fullName());
         comment.setInternal(request.internal());
@@ -161,6 +175,23 @@ public class TicketServiceImpl implements TicketService {
         comments.saveAndFlush(comment);
         ticket.getComments().add(comment);
         ticket.setUpdatedAt(comment.getCreatedAt());
-        return commentMapper.toDto(comment);
+        List<AttachmentDto> saved = new ArrayList<>();
+        for (MultipartFile file : files) {
+            String name = Objects.toString(file.getOriginalFilename(), "").replace('\\', '/');
+            name = name.substring(name.lastIndexOf('/') + 1).strip();
+            if (name.isBlank() || name.length() > 255 || name.chars().anyMatch(Character::isISOControl)) {
+                throw ServiceSupport.invalid("نام فایل معتبر نیست.");
+            }
+            saved.add(attachments.save(comment.getId(), name, file));
+        }
+        return commentMapper.toDto(comment, saved);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public AttachmentDownload download(AuthUser caller, long ticketId, long attachmentId) {
+        load(caller, ticketId, false);
+        return attachments.download(ticketId, attachmentId, ServiceSupport.has(caller, PermissionKey.TICKETS_INTERNAL_NOTES))
+                .orElseThrow(ServiceSupport::missing);
     }
 }

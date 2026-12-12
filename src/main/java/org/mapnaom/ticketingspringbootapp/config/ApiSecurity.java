@@ -1,6 +1,20 @@
 package org.mapnaom.ticketingspringbootapp.config;
 
-import com.nimbusds.jose.jwk.source.ImmutableSecret;
+import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.JwtException;
+import io.jsonwebtoken.JwtParser;
+import java.util.ArrayList;
+import java.util.List;
+import org.mapnaom.ticketingspringbootapp.repository.UserRepository;
+import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.ProviderManager;
+import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
+import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
+import org.springframework.security.core.userdetails.User;
+import org.springframework.security.core.userdetails.UsernameNotFoundException;
+import org.springframework.security.oauth2.server.resource.authentication.BearerTokenAuthenticationToken;
+import org.springframework.web.cors.*;
+import static org.springframework.http.HttpMethod.*;
 import java.security.SecureRandom;
 import java.util.Base64;
 import javax.crypto.SecretKey;
@@ -13,7 +27,6 @@ import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.security.oauth2.jwt.*;
 import org.springframework.security.oauth2.server.resource.InvalidBearerTokenException;
 import org.springframework.security.web.SecurityFilterChain;
 import org.mapnaom.ticketingspringbootapp.service.AuthService;
@@ -46,33 +59,92 @@ public class ApiSecurity {
     }
 
     @Bean
-    JwtEncoder jwtEncoder(SecretKey key) {
-        return new NimbusJwtEncoder(new ImmutableSecret<>(key));
+    DaoAuthenticationProvider databaseProvider(UserRepository users, PasswordEncoder passwords) {
+        var provider = new DaoAuthenticationProvider(username -> {
+            var account = users.findByUsernameIgnoreCase(username)
+                    .orElseThrow(() -> new UsernameNotFoundException("Unknown username"));
+            return User.withUsername(account.getUsername()).password(account.getPassword())
+                    .roles(account.getRole().name()).disabled(!account.isActive()).build();
+        });
+        provider.setPasswordEncoder(passwords);
+        return provider;
     }
 
     @Bean
-    JwtDecoder jwtDecoder(SecretKey key) {
-        return NimbusJwtDecoder.withSecretKey(key).build();
+    AuthenticationManager loginManager(DaoAuthenticationProvider databaseProvider) {
+        return new ProviderManager(databaseProvider);
     }
 
     @Bean
-    SecurityFilterChain apiFilterChain(HttpSecurity http, AuthService auth, ObjectMapper json) throws Exception {
+    CorsConfigurationSource corsConfigurationSource(@Value("${ticketing.cors.allowed-origins:}") List<String> origins) {
+        var config = new CorsConfiguration();
+        config.setAllowedOrigins(origins);
+        config.setAllowedMethods(List.of("GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS"));
+        config.setAllowedHeaders(List.of("Authorization", "Content-Type", "Accept"));
+        var source = new UrlBasedCorsConfigurationSource();
+        source.registerCorsConfiguration("/api/**", config);
+        return source;
+    }
+
+    @Bean
+    SecurityFilterChain apiFilterChain(HttpSecurity http, AuthService auth, ObjectMapper json,
+                                      CorsConfigurationSource corsConfigurationSource, SecretKey key) throws Exception {
+        JwtParser parser = Jwts.parser().verifyWith(key).sig().clear().add(Jwts.SIG.HS256).and().build();
+        AuthenticationManager bearerManager = authentication -> {
+            String token = ((BearerTokenAuthenticationToken) authentication).getToken();
+            long id;
+            try {
+                var claims = parser.parseSignedClaims(token).getPayload();
+                if (claims.getExpiration() == null) throw new InvalidBearerTokenException("Missing expiration");
+                id = Long.parseLong(claims.getSubject());
+            } catch (JwtException | IllegalArgumentException ex) {
+                throw new InvalidBearerTokenException("Invalid access token", ex);
+            }
+            var caller = auth.resolvePrincipal(id);
+            var authorities = new ArrayList<SimpleGrantedAuthority>();
+            authorities.add(new SimpleGrantedAuthority("ROLE_" + caller.role().name()));
+            caller.permissions().forEach(permission -> authorities.add(new SimpleGrantedAuthority(permission.authority())));
+            return UsernamePasswordAuthenticationToken.authenticated(caller, null, authorities);
+        };
         return http.securityMatcher("/api/**")
-                .csrf(csrf -> csrf.disable())
+                .cors(cors -> cors.configurationSource(corsConfigurationSource))
+                .csrf(AbstractHttpConfigurer::disable)
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-                .authorizeHttpRequests(routes -> routes.requestMatchers(org.springframework.http.HttpMethod.POST,
-                        "/api/auth/login").permitAll().anyRequest().authenticated())
-                .oauth2ResourceServer(resource -> resource.jwt(jwt -> jwt.jwtAuthenticationConverter(token -> {
-                    long id;
-                    try {
-                        id = Long.parseLong(token.getSubject());
-                    } catch (NumberFormatException ex) {
-                        throw new InvalidBearerTokenException("Invalid subject");
-                    }
-                    var caller = auth.resolvePrincipal(id);
-                    var authorities = caller.permissions().stream().map(key -> new SimpleGrantedAuthority(key.authority())).toList();
-                    return UsernamePasswordAuthenticationToken.authenticated(caller, null, authorities);
-                })).authenticationEntryPoint((req, res, ex) -> failure(json, req, res, HttpStatus.UNAUTHORIZED)))
+                .authorizeHttpRequests(routes -> routes
+                        .requestMatchers(POST, "/api/auth/login").permitAll()
+                        .requestMatchers(GET, "/api/dashboard/stats").hasAuthority("dashboard.view")
+                        .requestMatchers(GET, "/api/dashboard/expert-workloads").hasAnyRole("MANAGER", "ADMIN")
+                        .requestMatchers("/api/permissions/**").hasAuthority("permissions.manage")
+                        .requestMatchers(GET, "/api/categories").hasAnyAuthority("categories.view", "tickets.create")
+                        .requestMatchers(GET, "/api/categories/*").hasAuthority("categories.view")
+                        .requestMatchers(POST, "/api/categories").hasAuthority("categories.manage")
+                        .requestMatchers(PUT, "/api/categories/*").hasAuthority("categories.manage")
+                        .requestMatchers(DELETE, "/api/categories/*").hasAuthority("categories.manage")
+                        .requestMatchers(GET, "/api/contracts").hasAnyAuthority("contracts.view", "tickets.create")
+                        .requestMatchers(GET, "/api/contracts/*").hasAuthority("contracts.view")
+                        .requestMatchers(POST, "/api/contracts").hasAuthority("contracts.manage")
+                        .requestMatchers(PUT, "/api/contracts/*").hasAuthority("contracts.manage")
+                        .requestMatchers(DELETE, "/api/contracts/*").hasAuthority("contracts.manage")
+                        .requestMatchers(GET, "/api/customers").hasAuthority("customers.view")
+                        .requestMatchers(GET, "/api/customers/*").authenticated()
+                        .requestMatchers(POST, "/api/customers").hasAuthority("customers.manage")
+                        .requestMatchers(PUT, "/api/customers/*").hasAuthority("customers.manage")
+                        .requestMatchers(DELETE, "/api/customers/*").hasAuthority("customers.manage")
+                        .requestMatchers(GET, "/api/users").hasAnyAuthority("users.view", "tickets.assign")
+                        .requestMatchers(GET, "/api/users/*").hasAuthority("users.view")
+                        .requestMatchers(POST, "/api/users").hasAuthority("users.manage")
+                        .requestMatchers(PUT, "/api/users/*").hasAuthority("users.manage")
+                        .requestMatchers(DELETE, "/api/users/*").hasAuthority("users.manage")
+                        .requestMatchers(GET, "/api/tickets/**").hasAuthority("tickets.view")
+                        .requestMatchers(POST, "/api/tickets").hasAuthority("tickets.create")
+                        .requestMatchers(PUT, "/api/tickets/*").hasAuthority("tickets.edit")
+                        .requestMatchers(DELETE, "/api/tickets/*").hasAuthority("tickets.delete")
+                        .requestMatchers(POST, "/api/tickets/*/comments").hasAuthority("tickets.comment")
+                        .requestMatchers(POST, "/api/tickets/*/assign").hasAuthority("tickets.assign")
+                        .requestMatchers(POST, "/api/tickets/*/status").hasAuthority("tickets.changeStatus")
+                        .anyRequest().authenticated())
+                .oauth2ResourceServer(resource -> resource.authenticationManagerResolver(request -> bearerManager)
+                        .authenticationEntryPoint((req, res, ex) -> failure(json, req, res, HttpStatus.UNAUTHORIZED)))
                 .exceptionHandling(errors -> errors.authenticationEntryPoint((req, res, ex) ->
                         failure(json, req, res, HttpStatus.UNAUTHORIZED)).accessDeniedHandler((req, res, ex) ->
                         failure(json, req, res, HttpStatus.FORBIDDEN)))

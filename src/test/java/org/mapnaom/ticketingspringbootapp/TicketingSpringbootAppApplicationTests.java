@@ -43,6 +43,104 @@ class TicketingSpringbootAppApplicationTests {
         api = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
     }
 
+    @Test
+    void categoryUniquenessUsesTheTrimmedNameAndAllowsEditingItsOwner() throws Exception {
+        String admin = login("ADMIN", null);
+        String category = """
+                {"name":" Support ","description":null,"active":true}
+                """;
+        api.perform(put("/api/categories/1").header("Authorization", admin)
+                        .contentType("application/json").content(category))
+                .andExpect(status().isOk());
+        api.perform(post("/api/categories").header("Authorization", admin)
+                        .contentType("application/json").content(category))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.fieldErrors.name").exists())
+                .andExpect(result -> org.junit.jupiter.api.Assertions.assertInstanceOf(
+                        org.mapnaom.ticketingspringbootapp.service.DuplicateFieldException.class,
+                        result.getResolvedException()));
+    }
+
+    @Test
+    void oversizedCustomerAndUserEmailsFailRequestValidation() throws Exception {
+        String admin = login("ADMIN", null);
+        String email = "a".repeat(60) + "@" + "b".repeat(36) + ".com";
+        String customer = """
+                {"name":"Test","contactName":"Contact","phone":"02112345678","email":"%s","address":null,"active":true}
+                """.formatted(email);
+        String user = """
+                {"username":"employee","fullName":"Employee","email":"%s","phone":null,"role":"EXPERT",
+                 "active":true,"customerId":null,"password":"password"}
+                """.formatted(email);
+        api.perform(post("/api/customers").header("Authorization", admin)
+                        .contentType("application/json").content(customer))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.fieldErrors.email").exists());
+        api.perform(post("/api/users").header("Authorization", admin)
+                        .contentType("application/json").content(user))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.fieldErrors.email").exists());
+    }
+
+    @Test
+    void linkedContractCannotBeMovedOrDeleted() throws Exception {
+        String admin = login("ADMIN", null);
+        String contract = """
+                {"code":"CT-TEST","title":"Support","customerId":%d,"startDate":"2026-01-01",
+                 "endDate":"2026-12-31","sla":"BASIC","status":"ACTIVE"}
+                """;
+        String response = api.perform(post("/api/contracts").header("Authorization", admin)
+                        .contentType("application/json").content(contract.formatted(1)))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        long id = json.readTree(response).get("id").asLong();
+        api.perform(post("/api/tickets").header("Authorization", admin).contentType("application/json")
+                        .content("""
+                                {"title":"Printer","description":"Offline","priority":"LOW","customerId":1,
+                                 "categoryId":1,"contractId":%d,"assigneeId":null}
+                                """.formatted(id)))
+                .andExpect(status().isCreated());
+        api.perform(put("/api/contracts/{id}", id).header("Authorization", admin)
+                        .contentType("application/json").content(contract.formatted(2)))
+                .andExpect(status().isConflict());
+        api.perform(delete("/api/contracts/{id}", id).header("Authorization", admin))
+                .andExpect(status().isConflict())
+                .andExpect(result -> org.junit.jupiter.api.Assertions.assertInstanceOf(
+                        org.springframework.web.server.ResponseStatusException.class, result.getResolvedException()));
+    }
+
+    @Test
+    void managerCanSeeActiveAssignmentsGroupedByExpert() throws Exception {
+        String path = "/api/dashboard/expert-workloads";
+        String manager = login("MANAGER", null);
+        for (String key : new String[]{"dashboard.view", "users.view", "tickets.view", "tickets.viewAll"}) {
+            db.update("INSERT INTO role_permissions(role,permission_key) VALUES ('MANAGER',?)", key);
+        }
+        String expert = login("EXPERT", null);
+        api.perform(get(path)).andExpect(status().isUnauthorized());
+        api.perform(get(path).header("Authorization", expert)).andExpect(status().isForbidden());
+        db.update("UPDATE users SET full_name='A', active=false WHERE role='EXPERT'");
+        entities.clear();
+        login("EXPERT", null);
+        for (String status : new String[]{"OPEN", "IN_PROGRESS", "WAITING_CUSTOMER", "RESOLVED", "CLOSED"}) {
+            db.update("""
+                    INSERT INTO tickets(code,title,description,status,priority,category_id,customer_id,
+                                        assignee_id,created_by_id,created_at,updated_at)
+                    SELECT ?, 'Printer', 'Offline', ?, 'LOW', 1, 1, id, id, now(), now()
+                    FROM users WHERE role='EXPERT' AND full_name='A'
+                    """, status, status);
+        }
+        api.perform(get(path).header("Authorization", manager))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].active").value(false))
+                .andExpect(jsonPath("$[0].activeTicketCount").value(3))
+                .andExpect(jsonPath("$[0].tickets.length()").value(3))
+                .andExpect(jsonPath("$[0].tickets[0].status").value("WAITING_CUSTOMER"))
+                .andExpect(jsonPath("$[0].tickets[1].status").value("IN_PROGRESS"))
+                .andExpect(jsonPath("$[0].tickets[2].status").value("OPEN"))
+                .andExpect(jsonPath("$[0].tickets[0].description").value("Offline"))
+                .andExpect(jsonPath("$[1].activeTicketCount").value(0))
+                .andExpect(jsonPath("$[1].tickets").isEmpty());
+        db.update("DELETE FROM role_permissions WHERE role='MANAGER' AND permission_key='tickets.viewAll'");
+        api.perform(get(path).header("Authorization", manager)).andExpect(status().isForbidden());
+    }
+
     private String login(String role, Long customerId) throws Exception {
         String name = UUID.randomUUID().toString();
         String password = UUID.randomUUID().toString();

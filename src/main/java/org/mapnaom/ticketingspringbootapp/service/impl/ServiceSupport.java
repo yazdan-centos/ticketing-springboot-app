@@ -52,4 +52,10 @@ public final class ServiceSupport {
         }
         return digits;
     }
+
+    static void requireUnique(java.util.Optional<Long> existingId, Long currentId, String field) {
+        if (existingId.isPresent() && !existingId.get().equals(currentId)) {
+            throw new org.mapnaom.ticketingspringbootapp.service.DuplicateFieldException(field);
+        }
+    }
 }

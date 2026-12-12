@@ -11,5 +11,6 @@ public record TicketCommentDto(
     Role authorRole,
     String body,
     boolean internal,
-    Instant createdAt
+    Instant createdAt,
+    java.util.List<AttachmentDto> attachments
 ) {}

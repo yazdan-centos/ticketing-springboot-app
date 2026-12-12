@@ -12,7 +12,7 @@ import org.mapnaom.ticketingspringbootapp.enums.Role;
 public record UserRequest(
     @JsonProperty(required = true) @NotBlank @Size(max = 40) @Pattern(regexp = "[A-Za-z0-9_.-]{3,40}") String username,
     @JsonProperty(required = true) @NotBlank @Size(max = 100) String fullName,
-    @JsonProperty(required = true) @NotBlank @Email String email,
+    @JsonProperty(required = true) @NotBlank @Email @Size(max = 100) String email,
     @JsonProperty(required = true) String phone,
     @JsonProperty(required = true) @NotNull Role role,
     @JsonProperty(required = true) boolean active,

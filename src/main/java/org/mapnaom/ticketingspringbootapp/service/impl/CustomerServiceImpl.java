@@ -3,6 +3,9 @@ package org.mapnaom.ticketingspringbootapp.service.impl;
 import org.mapnaom.ticketingspringbootapp.service.CustomerService;
 import org.mapnaom.ticketingspringbootapp.dto.auth.AuthUser;
 import lombok.RequiredArgsConstructor;
+import org.mapnaom.ticketingspringbootapp.repository.ContractRepository;
+import org.mapnaom.ticketingspringbootapp.repository.UserRepository;
+import org.mapnaom.ticketingspringbootapp.repository.TicketRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.mapnaom.ticketingspringbootapp.dto.customer.*;
@@ -17,6 +20,9 @@ import org.mapnaom.ticketingspringbootapp.mapper.CustomerMapper;
 @RequiredArgsConstructor
 public class CustomerServiceImpl implements CustomerService {
     private final CustomerRepository repository;
+    private final ContractRepository contracts;
+    private final UserRepository users;
+    private final TicketRepository tickets;
     private final CustomerMapper mapper;
 
     @Override
@@ -52,7 +58,9 @@ public class CustomerServiceImpl implements CustomerService {
 
     @Override
     public void delete(AuthUser caller, long id) {
-        repository.delete(ServiceSupport.get(repository, id));
+        var row = ServiceSupport.get(repository, id);
+        if (contracts.existsByCustomerId(id) || users.existsByCustomerId(id) || tickets.existsByCustomerId(id)) throw ServiceSupport.conflict();
+        repository.delete(row);
         repository.flush();
     }
 }

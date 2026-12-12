@@ -12,9 +12,13 @@ import org.mapnaom.ticketingspringbootapp.service.PermissionService;
 import java.time.Instant;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
-import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
-import org.springframework.security.oauth2.jwt.*;
+import io.jsonwebtoken.Jwts;
+import java.util.Date;
+import javax.crypto.SecretKey;
+import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.authentication.DisabledException;
 
 @Service
 @Transactional
@@ -22,23 +26,26 @@ import org.springframework.security.oauth2.jwt.*;
 public class AuthServiceImpl implements AuthService {
     private final UserRepository users;
     private final PermissionService permissions;
-    private final PasswordEncoder passwords;
-    private final JwtEncoder encoder;
+    private final AuthenticationManager loginManager;
+    private final SecretKey jwtKey;
 
     private static final long LIFETIME_SECONDS = 28800;
 
     @Override
     public LoginResponse login(LoginRequest request) {
-        User user = users.findByUsernameIgnoreCase(request.username().strip())
-                .filter(row -> passwords.matches(request.password(), row.getPassword()))
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "نام کاربری یا گذرواژه نادرست است."));
-        if (!user.isActive()) throw new ResponseStatusException(HttpStatus.FORBIDDEN, "حساب کاربری غیرفعال است.");
+        String username = request.username().strip();
+        try {
+            loginManager.authenticate(UsernamePasswordAuthenticationToken.unauthenticated(username, request.password()));
+        } catch (BadCredentialsException ex) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "نام کاربری یا گذرواژه نادرست است.");
+        } catch (DisabledException ex) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "حساب کاربری غیرفعال است.");
+        }
+        User user = users.findByUsernameIgnoreCase(username).orElseThrow();
         Instant now = Instant.now();
-        var claims = JwtClaimsSet.builder().subject(user.getId().toString()).issuedAt(now)
-                .expiresAt(now.plusSeconds(LIFETIME_SECONDS)).build();
-        var header = JwsHeader.with(MacAlgorithm.HS256).build();
-        var jwt = encoder.encode(JwtEncoderParameters.from(header, claims));
-        return new LoginResponse(jwt.getTokenValue(), LoginResponse.TokenType.Bearer, LIFETIME_SECONDS, principal(user));
+        String token = Jwts.builder().subject(user.getId().toString()).issuedAt(Date.from(now))
+                .expiration(Date.from(now.plusSeconds(LIFETIME_SECONDS))).signWith(jwtKey, Jwts.SIG.HS256).compact();
+        return new LoginResponse(token, LoginResponse.TokenType.Bearer, LIFETIME_SECONDS, principal(user));
     }
 
     @Override

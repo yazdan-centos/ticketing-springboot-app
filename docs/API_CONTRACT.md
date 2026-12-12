@@ -146,6 +146,15 @@ Return the current principal and effective authorities.
 ## Dashboard
 
 <details>
+<summary>GET /api/dashboard/expert-workloads</summary>
+
+Managers and administrators with `dashboard.view`, `users.view`, `tickets.view` and `tickets.viewAll` can retrieve the team workload with a bearer token. The response is an array ordered by expert full name and ID. Each entry contains `expertId`, `username`, `fullName`, the account flag `active`, `activeTicketCount`, and `tickets` in the same format as the ticket list items.
+
+Active assignments include `OPEN`, `IN_PROGRESS` and `WAITING_CUSTOMER` tickets, most recently updated first, with descending ticket ID breaking ties. Experts with no active assignments have a zero count and an empty array. Inactive expert accounts are included so managers can see assignments that need transferring.
+
+</details>
+
+<details>
 <summary>GET /api/dashboard/stats</summary>
 
 **Access** JWT + `dashboard.view`.  
@@ -1249,3 +1258,47 @@ Seed all related records from `src/mocks/seed.ts`, preserving IDs, dates, Persia
 4. **Controllers** — Bind the documented methods, paths and DTOs. Map validation and business failures to [Errors](#errors). Verify response examples, status codes, empty deletes and page boundaries.
 5. **Security/JWT config** — Implement [Auth](#auth) and [Wire conventions](#wire-conventions). Exercise every authority alternative, row-scope exception, disabled account and hidden-note case.
 6. **Seed data** — Populate data.sql using [Seed data](#seed-data). Verify all four quick-fill logins and their effective authorities through /api/auth/me.
+
+## Form option catalogs
+
+Authenticated requests return an ordered array of objects with Persian display text in `lable` and the enum name in `value`.
+
+<details><summary>GET /api/options/priorities</summary>
+
+Returns the full priorities catalog.
+
+</details>
+
+<details><summary>GET /api/options/statuses</summary>
+
+Returns the full statuses catalog.
+
+</details>
+
+<details><summary>GET /api/options/contract-statuses</summary>
+
+Returns the full contract-statuses catalog.
+
+</details>
+
+<details><summary>GET /api/options/roles</summary>
+
+Returns role codes and Persian labels.
+
+</details>
+
+<details><summary>GET /api/options/user-statuses</summary>
+
+Returns active and inactive options with string values `true` and `false`.
+
+</details>
+
+### Chat attachments
+
+`POST /api/tickets/{id}/comments` accepts the existing JSON body for text replies. For attachments, send multipart form data with a JSON part named `comment` containing the same body and internal flag, and one to five file parts named `files`. Each file can be up to 10 MiB. The comment and files are committed together. Comment responses and ticket detail include an `attachments` array with `id`, `fileName`, and byte `size`.
+
+<details><summary>GET /api/tickets/{id}/attachments/{attachmentId}/download</summary>
+
+Downloads a file as an attachment. The caller must be able to view the ticket and its comment. Internal attachments require internal-note permission.
+
+</details>

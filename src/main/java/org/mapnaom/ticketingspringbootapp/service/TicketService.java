@@ -1,5 +1,7 @@
 package org.mapnaom.ticketingspringbootapp.service;
 
+import org.springframework.web.multipart.MultipartFile;
+import java.util.List;
 import java.util.Map;
 import org.mapnaom.ticketingspringbootapp.dto.auth.AuthUser;
 import org.mapnaom.ticketingspringbootapp.dto.common.PageResponse;
@@ -26,5 +28,7 @@ public interface TicketService {
 
     TicketDetail assign(AuthUser caller, long id, AssignRequest request);
 
-    TicketCommentDto addComment(AuthUser caller, long id, CommentRequest request);
+    TicketCommentDto addComment(AuthUser caller, long id, CommentRequest request, List<MultipartFile> files);
+
+    org.mapnaom.ticketingspringbootapp.dto.ticket.AttachmentDownload download(AuthUser caller, long ticketId, long attachmentId);
 }

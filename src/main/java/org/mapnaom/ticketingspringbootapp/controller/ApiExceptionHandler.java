@@ -70,4 +70,10 @@ public class ApiExceptionHandler {
         return ResponseEntity.status(status).body(new ApiError(Instant.now(), status.value(),
                 status.getReasonPhrase(), message, path, fields));
     }
+
+    @ExceptionHandler(org.mapnaom.ticketingspringbootapp.service.DuplicateFieldException.class)
+    public ResponseEntity<ApiError> duplicateField(org.mapnaom.ticketingspringbootapp.service.DuplicateFieldException ex,
+                                                   HttpServletRequest request) {
+        return error(HttpStatus.CONFLICT, ex.getMessage(), Map.of(ex.getField(), ex.getMessage()), request);
+    }
 }

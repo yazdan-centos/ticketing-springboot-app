@@ -3,6 +3,7 @@ package org.mapnaom.ticketingspringbootapp.service.impl;
 import org.mapnaom.ticketingspringbootapp.service.CategoryService;
 import org.mapnaom.ticketingspringbootapp.dto.auth.AuthUser;
 import lombok.RequiredArgsConstructor;
+import org.mapnaom.ticketingspringbootapp.repository.TicketRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.mapnaom.ticketingspringbootapp.dto.category.*;
@@ -18,6 +19,7 @@ import org.mapnaom.ticketingspringbootapp.dto.permission.PermissionKey;
 @RequiredArgsConstructor
 public class CategoryServiceImpl implements CategoryService {
     private final CategoryRepository repository;
+    private final TicketRepository tickets;
     private final CategoryMapper mapper;
 
     @Override
@@ -47,13 +49,16 @@ public class CategoryServiceImpl implements CategoryService {
     }
 
     private CategoryDto save(Category row, CategoryRequest request) {
+        ServiceSupport.requireUnique(repository.idByName(request.name().strip()), row.getId(), "name");
         mapper.update(request, row);
         return mapper.toDto(repository.saveAndFlush(row));
     }
 
     @Override
     public void delete(AuthUser caller, long id) {
-        repository.delete(ServiceSupport.get(repository, id));
+        var row = ServiceSupport.get(repository, id);
+        if (tickets.existsByCategoryId(id)) throw ServiceSupport.conflict();
+        repository.delete(row);
         repository.flush();
     }
 }

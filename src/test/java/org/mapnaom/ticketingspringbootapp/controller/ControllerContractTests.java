@@ -20,13 +20,26 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class ControllerContractTests {
     private final CategoryService categories = mock(CategoryService.class);
     private final MockMvc api = MockMvcBuilders.standaloneSetup(
-                    new AuthController(mock(AuthService.class)), new DashboardController(mock(DashboardService.class)),
+                    new OptionsController(), new AuthController(mock(AuthService.class)), new DashboardController(mock(DashboardService.class)),
                     new TicketController(mock(TicketService.class)), new CategoryController(categories),
                     new UserController(mock(UserService.class)), new CustomerController(mock(CustomerService.class)),
                     new ContractController(mock(ContractService.class)), new PermissionController(mock(PermissionService.class)))
             .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
             .setControllerAdvice(new ApiExceptionHandler())
             .build();
+
+    @Test
+    void exposesPersianOptionLabelsAndEnumValues() throws Exception {
+        api.perform(get("/api/options/priorities")).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].value").value("LOW"))
+                .andExpect(jsonPath("$[0].lable").value("کم"));
+        api.perform(get("/api/options/statuses")).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].value").value("OPEN"))
+                .andExpect(jsonPath("$[0].lable").value("باز"));
+        api.perform(get("/api/options/contract-statuses")).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].value").value("ACTIVE"))
+                .andExpect(jsonPath("$[0].lable").value("فعال"));
+    }
 
     @Test
     void exposesEveryDocumentedMethodAndPath() throws Exception {
