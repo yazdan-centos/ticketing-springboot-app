@@ -19,7 +19,11 @@ public class DashboardController {
     private final DashboardService service;
 
     @GetMapping("/expert-workloads")
-    @PreAuthorize("hasAuthority('dashboard.view') and hasAuthority('tickets.view') and hasAuthority('tickets.viewAll') and hasAuthority('users.view')")
+    @PreAuthorize(
+            "hasAuthority('dashboard.view')" +
+                    " and hasAuthority('tickets.view')" +
+                    " and hasAuthority('tickets.viewAll')" +
+                    " and hasAuthority('users.view')")
     public List<ExpertWorkload> expertWorkloads() {
         return service.expertWorkloads();
     }

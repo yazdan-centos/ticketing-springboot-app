@@ -89,7 +89,13 @@ public class ApiSecurity {
     @Bean
     SecurityFilterChain apiFilterChain(HttpSecurity http, AuthService auth, ObjectMapper json,
                                       CorsConfigurationSource corsConfigurationSource, SecretKey key) throws Exception {
-        JwtParser parser = Jwts.parser().verifyWith(key).sig().clear().add(Jwts.SIG.HS256).and().build();
+        JwtParser parser = Jwts
+                .parser()
+                .verifyWith(key)
+                .sig()
+                .clear()
+                .add(Jwts.SIG.HS256)
+                .and().build();
         AuthenticationManager bearerManager = authentication -> {
             String token = ((BearerTokenAuthenticationToken) authentication).getToken();
             long id;
