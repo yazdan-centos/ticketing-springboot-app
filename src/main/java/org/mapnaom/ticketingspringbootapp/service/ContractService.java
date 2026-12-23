@@ -1,6 +1,8 @@
 package org.mapnaom.ticketingspringbootapp.service;
 
 import java.util.Map;
+import org.springframework.core.io.FileSystemResource;
+import org.springframework.web.multipart.MultipartFile;
 import org.mapnaom.ticketingspringbootapp.dto.auth.AuthUser;
 import org.mapnaom.ticketingspringbootapp.dto.common.PageResponse;
 import org.mapnaom.ticketingspringbootapp.dto.contract.ContractDto;
@@ -11,9 +13,11 @@ public interface ContractService {
 
     ContractDto get(AuthUser caller, long id);
 
-    ContractDto create(AuthUser caller, ContractRequest request);
+    FileSystemResource downloadScan(long id);
 
-    ContractDto update(AuthUser caller, long id, ContractRequest request);
+    ContractDto create(AuthUser caller, ContractRequest request, MultipartFile scan);
+
+    ContractDto update(AuthUser caller, long id, ContractRequest request, MultipartFile scan);
 
     void delete(AuthUser caller, long id);
 }

@@ -163,7 +163,7 @@ public class TicketServiceImpl implements TicketService {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "شما مجاز به انجام این عملیات نیستید.");
         }
         if (files.size() > 5 || files.stream().anyMatch(file -> file.getSize() > 10L * 1024 * 1024)) {
-            throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE, "حداکثر پنج فایل و ده مگابایت برای هر فایل مجاز است.");
+            throw new ResponseStatusException(HttpStatus.CONTENT_TOO_LARGE, "حداکثر پنج فایل و ده مگابایت برای هر فایل مجاز است.");
         }
         TicketComment comment = new TicketComment();
         comment.setTicket(ticket);

@@ -8,14 +8,18 @@ import org.mapnaom.ticketingspringbootapp.enums.Role;
 import org.mapnaom.ticketingspringbootapp.repository.*;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
+import org.mockito.Spy;
+import org.springframework.data.jpa.repository.JpaRepository;
+import java.util.ArrayList;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.boot.test.util.TestPropertyValues;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
 import static org.assertj.core.api.Assertions.*;
-import static org.mockito.AdditionalAnswers.returnsFirstArg;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -28,7 +32,32 @@ class DatabaseInitiatorTests {
     @Mock RolePermissionRepository permissions;
     @Mock PasswordEncoder passwords;
     @Mock JdbcTemplate jdbc;
+    @Spy SeedProperties seed = new SeedProperties();
     @InjectMocks DatabaseInitiator initiator;
+
+    @Test
+    void registersOnlyInDevAndRespectsSeedOptOut() {
+        assertThat(registersInitiator(null, "dev")).isTrue();
+        assertThat(registersInitiator(false, "dev")).isFalse();
+        assertThat(registersInitiator(null)).isFalse();
+        assertThat(registersInitiator(true, "test")).isFalse();
+        assertThat(registersInitiator(true, "prod")).isFalse();
+        assertThat(registersInitiator(true, "dev", "prod")).isFalse();
+    }
+
+    private boolean registersInitiator(Boolean enabled, String... profiles) {
+        try (var context = new AnnotationConfigApplicationContext()) {
+            var environment = context.getEnvironment();
+            environment.getPropertySources().remove("systemEnvironment");
+            environment.getPropertySources().remove("systemProperties");
+            environment.setActiveProfiles(profiles);
+            if (enabled != null) {
+                TestPropertyValues.of("ticketing.seed.enabled=" + enabled).applyTo(environment);
+            }
+            context.register(DatabaseInitiator.class);
+            return context.containsBeanDefinition("databaseInitiator");
+        }
+    }
 
     @Test
     void emptyDatabaseSeedsTicketsWithLinkedEntitiesAndEncodedPasswords() {
@@ -61,14 +90,14 @@ class DatabaseInitiatorTests {
     @Test
     void backfillsMissingPermissionsEvenWhenApplicationDataExists() {
         // given
-        when(tickets.count()).thenReturn(1L);
+        existingDomainData();
 
         // when
         initiator.run();
 
         // then
         var saved = ArgumentCaptor.forClass(RolePermission.class);
-        verify(permissions, times(46)).save(saved.capture());
+        verify(permissions, times(61)).save(saved.capture());
         assertThat(saved.getAllValues())
                 .extracting(RolePermission::getRole, RolePermission::getPermissionKey)
                 .doesNotHaveDuplicates();
@@ -82,7 +111,7 @@ class DatabaseInitiatorTests {
     void restartPreservesExistingPermissionsAndDomainData() {
         // given
         when(permissions.count()).thenReturn(1L);
-        when(categories.count()).thenReturn(1L);
+        existingDomainData();
 
         // when
         initiator.run();
@@ -106,11 +135,56 @@ class DatabaseInitiatorTests {
         verifyNoInteractions(categories, customers, contracts, users, tickets, permissions, passwords);
     }
 
+    @Test
+    void disabledGroupsAreSkippedAndCanBeEnabledLater() {
+        returnSavedEntities();
+        seed.rolePermissions = seed.categories = seed.contracts = seed.users = seed.tickets = false;
+        initiator.run();
+        verify(customers, times(5)).save(any());
+        verifyNoInteractions(permissions, categories, users, contracts, tickets, passwords);
+
+        when(customers.count()).thenReturn(5L);
+        seed.categories = seed.contracts = seed.users = seed.tickets = true;
+        initiator.run();
+        verify(customers, times(5)).save(any());
+        verify(tickets, times(14)).save(any());
+    }
+
+    @Test
+    void missingCustomersSkipDependentGroups() {
+        seed.customers = false;
+        initiator.run();
+        verify(categories, times(6)).save(any());
+        verify(customers, never()).save(any());
+        verify(contracts, never()).save(any());
+        verify(users, never()).save(any());
+        verify(tickets, never()).save(any());
+        verifyNoInteractions(passwords);
+    }
+
+    private void existingDomainData() {
+        when(categories.count()).thenReturn(1L);
+        when(customers.count()).thenReturn(1L);
+        when(contracts.count()).thenReturn(1L);
+        when(users.count()).thenReturn(1L);
+        when(tickets.count()).thenReturn(1L);
+    }
+
     private void returnSavedEntities() {
-        when(categories.save(any())).thenAnswer(returnsFirstArg());
-        when(customers.save(any())).thenAnswer(returnsFirstArg());
-        when(contracts.save(any())).thenAnswer(returnsFirstArg());
-        when(users.save(any())).thenAnswer(returnsFirstArg());
+        rememberRows(categories);
+        rememberRows(customers);
+        rememberRows(contracts);
+        rememberRows(users);
+    }
+
+    private <T> void rememberRows(JpaRepository<T, Long> repository) {
+        var rows = new ArrayList<T>();
+        when(repository.findAll()).thenReturn(rows);
+        when(repository.save(any())).thenAnswer(call -> {
+            T row = call.getArgument(0);
+            rows.add(row);
+            return row;
+        });
     }
 
     private void verifyNoDomainWrites() {

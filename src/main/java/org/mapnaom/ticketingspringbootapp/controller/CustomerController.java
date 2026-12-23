@@ -41,20 +41,20 @@ public class CustomerController {
     }
 
     @PostMapping
-    @PreAuthorize("hasAuthority('customers.manage')")
+    @PreAuthorize("hasAuthority('customers.create')")
     @ResponseStatus(HttpStatus.CREATED)
     public CustomerDto create(@AuthenticationPrincipal AuthUser caller, @Valid @RequestBody CustomerRequest request) {
         return service.create(caller, request);
     }
 
     @PutMapping("/{id}")
-    @PreAuthorize("hasAuthority('customers.manage')")
+    @PreAuthorize("hasAuthority('customers.edit')")
     public CustomerDto update(@AuthenticationPrincipal AuthUser caller, @PathVariable long id, @Valid @RequestBody CustomerRequest request) {
         return service.update(caller, id, request);
     }
 
     @DeleteMapping("/{id}")
-    @PreAuthorize("hasAuthority('customers.manage')")
+    @PreAuthorize("hasAuthority('customers.delete')")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void delete(@AuthenticationPrincipal AuthUser caller, @PathVariable long id) {
         service.delete(caller, id);

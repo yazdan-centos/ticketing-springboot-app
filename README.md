@@ -2,6 +2,8 @@
 
 ## Local configuration
 
+Set `SPRING_PROFILES_ACTIVE=dev` and edit `src/main/resources/application-dev.properties` to enable or disable each group of sample records. Restart the application to apply changes. Each group only fills an empty table and skips missing or ambiguous dependencies. Disabling a group preserves existing rows. Set `TICKETING_SEED_ENABLED=false` to skip all groups. The initializer stays disabled when `dev` is absent or `prod` is active.
+
 Use Java 17 and a PostgreSQL database. Set `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, and `SPRING_DATASOURCE_PASSWORD` for the application. The database user needs permission to run Flyway migrations.
 
 Set `TICKETING_JWT_SECRET` to a Base64-encoded random key of at least 32 bytes. Keep the same secret across instances. For a local PowerShell session, generate one with:
@@ -27,12 +29,19 @@ VALUES (:'admin_name', :'admin_name', :'admin_email', :'password_hash', 'ADMIN',
         now(), now(), 'bootstrap');
 ```
 
-## API coverage
+## API permissions
 
-- `POST /api/auth/login` accepts username and password. Send the returned access token as `Authorization: Bearer <token>`. Tokens expire after 30 minutes. `GET /api/auth/me` returns the current user's supported permissions.
-- `/api/users` supports paginated listing, detail, creation, update, and deletion. Managers can read users. Administrators can also manage them.
-- `/api/tickets` supports paginated listing, detail, creation, update, and deletion. Use `POST /api/tickets/{id}/assign` and `POST /api/tickets/{id}/status` for workflow changes. Administrators and managers see every ticket. Other users see tickets they created, tickets assigned to them, or tickets for their organization.
-- Customer, category, and contract IDs are external references in this initial schema. Their display names and contract codes are nullable. Comments, reference-data management, dashboard statistics, and permission overrides are outside this first implementation.
+The [API contract](docs/API_CONTRACT.md) lists all 30 keys in response order. Deploy the matching frontend with Flyway V5. Back up the database first. V5 expands legacy role and user entries, giving revocations priority on conflicts. The server reloads permissions on each authenticated request.
+
+| Resource | GET | POST | PUT | DELETE |
+|---|---|---|---|---|
+| users | `users.view` | `users.create` | `users.edit` | `users.delete` |
+| customers | `customers.view` | `customers.create` | `customers.edit` | `customers.delete` |
+| contracts | `contracts.view` | `contracts.create` | `contracts.edit` | `contracts.delete` |
+| categories | `categories.view` | `categories.create` | `categories.edit` | `categories.delete` |
+| permissions | `permissions.view` | — | `permissions.edit` | — |
+
+Ticket assignment permits staff listing. Ticket creation permits listing contracts and categories. Customers can read their own customer record. ADMIN retains all four permission-management keys. Contract scan downloads require at least one contract mutation authority.
 
 ## Verification
 

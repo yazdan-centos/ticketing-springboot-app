@@ -6,17 +6,17 @@ Spring Boot 3.4 · Java 21 · React 18 client. All paths include `/api`. Send an
 
 - Emit Gregorian `yyyy-MM-dd` for contract start/end (Java LocalDate) and ticket date filters. Emit UTC ISO-8601 instants for timestamps. Only the frontend converts to Jalali.
 - Protected routes take `Authorization: Bearer <JWT>`. Verify signature and expiration, resolve an active user by subject, then evaluate current permissions on every request. Effective permissions are (role defaults ∪ grants) − revokes, in catalogue order. An OR between keys grants either authority.
-- DECISION: Use all **19** keys in `src/types/permissions.ts`. The requested count of 15 describes the seeded manager's permissions, not the catalogue.
+- Permission arrays follow the **30** keys in `src/types/permissions.ts` in catalogue order.
 
 | Module | Exact authorities in catalogue order |
 |---|---|
 | dashboard | `dashboard.view` |
 | tickets | `tickets.view`, `tickets.viewAll`, `tickets.create`, `tickets.edit`, `tickets.delete`, `tickets.assign`, `tickets.changeStatus`, `tickets.comment`, `tickets.internalNotes` |
-| users | `users.view`, `users.manage` |
-| customers | `customers.view`, `customers.manage` |
-| contracts | `contracts.view`, `contracts.manage` |
-| categories | `categories.view`, `categories.manage` |
-| permissions | `permissions.manage` |
+| users | `users.view`, `users.create`, `users.edit`, `users.delete` |
+| customers | `customers.view`, `customers.create`, `customers.edit`, `customers.delete` |
+| contracts | `contracts.view`, `contracts.create`, `contracts.edit`, `contracts.delete` |
+| categories | `categories.view`, `categories.create`, `categories.edit`, `categories.delete` |
+| permissions | `permissions.view`, `permissions.create`, `permissions.edit`, `permissions.delete` |
 
 ### Lists
 
@@ -579,7 +579,7 @@ Without users.view exclude CUSTOMER users even when role is supplied.
 <details>
 <summary>POST /api/users</summary>
 
-**Access** JWT + `users.manage`.  
+**Access** JWT + `users.create`.
 **Query** None.  
 **Body** UserRequest (Request schemas).
 
@@ -607,7 +607,7 @@ Without users.view exclude CUSTOMER users even when role is supplied.
 <details>
 <summary>PUT /api/users/{id}</summary>
 
-**Access** JWT + `users.manage`.  
+**Access** JWT + `users.edit`.
 **Query** None.  
 **Body** UserRequest (Request schemas).
 
@@ -637,7 +637,7 @@ Replace editable fields. Exclude the current record from uniqueness checks.
 <details>
 <summary>DELETE /api/users/{id}</summary>
 
-**Access** JWT + `users.manage`.  
+**Access** JWT + `users.delete`.
 **Query** None.  
 **Body** None.
 
@@ -716,7 +716,7 @@ Remove associated permission overrides on success.
 <details>
 <summary>POST /api/customers</summary>
 
-**Access** JWT + `customers.manage`.  
+**Access** JWT + `customers.create`.
 **Query** None.  
 **Body** CustomerRequest (Request schemas).
 
@@ -742,7 +742,7 @@ Remove associated permission overrides on success.
 <details>
 <summary>PUT /api/customers/{id}</summary>
 
-**Access** JWT + `customers.manage`.  
+**Access** JWT + `customers.edit`.
 **Query** None.  
 **Body** CustomerRequest (Request schemas).
 
@@ -770,7 +770,7 @@ Replace editable fields. Exclude the current record from uniqueness checks.
 <details>
 <summary>DELETE /api/customers/{id}</summary>
 
-**Access** JWT + `customers.manage`.  
+**Access** JWT + `customers.delete`.
 **Query** None.  
 **Body** None.
 
@@ -851,9 +851,19 @@ Without contracts.view return only contracts matching caller.customerId (none fo
 </details>
 
 <details>
+<summary>GET /api/contracts/{id}/scan/download</summary>
+
+Requires any of `contracts.create`, `contracts.edit`, or `contracts.delete`. Returns the current scan as a PDF or JPEG attachment
+with its server-generated filename and `Cache-Control: no-store`. Returns 404 if
+the contract or scan is missing. Contract list, detail, create and update responses
+include `scanFilename` (null when no scan is associated).
+
+</details>
+
+<details>
 <summary>POST /api/contracts</summary>
 
-**Access** JWT + `contracts.manage`.  
+**Access** JWT + `contracts.create`.
 **Query** None.  
 **Body** ContractRequest (Request schemas).
 
@@ -881,7 +891,7 @@ Without contracts.view return only contracts matching caller.customerId (none fo
 <details>
 <summary>PUT /api/contracts/{id}</summary>
 
-**Access** JWT + `contracts.manage`.  
+**Access** JWT + `contracts.edit`.
 **Query** None.  
 **Body** ContractRequest (Request schemas).
 
@@ -911,7 +921,7 @@ Replace editable fields. Exclude the current record from uniqueness checks.
 <details>
 <summary>DELETE /api/contracts/{id}</summary>
 
-**Access** JWT + `contracts.manage`.  
+**Access** JWT + `contracts.delete`.
 **Query** None.  
 **Body** None.
 
@@ -982,7 +992,7 @@ Without categories.view force active=true regardless of requested filter.
 <details>
 <summary>POST /api/categories</summary>
 
-**Access** JWT + `categories.manage`.  
+**Access** JWT + `categories.create`.
 **Query** None.  
 **Body** CategoryRequest (Request schemas).
 
@@ -1004,7 +1014,7 @@ Without categories.view force active=true regardless of requested filter.
 <details>
 <summary>PUT /api/categories/{id}</summary>
 
-**Access** JWT + `categories.manage`.  
+**Access** JWT + `categories.edit`.
 **Query** None.  
 **Body** CategoryRequest (Request schemas).
 
@@ -1028,7 +1038,7 @@ Replace editable fields. Exclude the current record from uniqueness checks.
 <details>
 <summary>DELETE /api/categories/{id}</summary>
 
-**Access** JWT + `categories.manage`.  
+**Access** JWT + `categories.delete`.
 **Query** None.  
 **Body** None.
 
@@ -1043,7 +1053,7 @@ Replace editable fields. Exclude the current record from uniqueness checks.
 <details>
 <summary>GET /api/permissions/roles</summary>
 
-**Access** JWT + `permissions.manage`.  
+**Access** JWT + `permissions.view`.
 **Query** None.  
 **Body** None.
 
@@ -1067,14 +1077,25 @@ DECISION: Return the four-role array directly in Role declaration order. Both pe
       "tickets.comment",
       "tickets.internalNotes",
       "users.view",
-      "users.manage",
+      "users.create",
+      "users.edit",
+      "users.delete",
       "customers.view",
-      "customers.manage",
+      "customers.create",
+      "customers.edit",
+      "customers.delete",
       "contracts.view",
-      "contracts.manage",
+      "contracts.create",
+      "contracts.edit",
+      "contracts.delete",
       "categories.view",
-      "categories.manage",
-      "permissions.manage"
+      "categories.create",
+      "categories.edit",
+      "categories.delete",
+      "permissions.view",
+      "permissions.create",
+      "permissions.edit",
+      "permissions.delete"
     ]
   },
   {
@@ -1091,9 +1112,13 @@ DECISION: Return the four-role array directly in Role declaration order. Both pe
       "tickets.internalNotes",
       "users.view",
       "customers.view",
-      "customers.manage",
+      "customers.create",
+      "customers.edit",
+      "customers.delete",
       "contracts.view",
-      "contracts.manage",
+      "contracts.create",
+      "contracts.edit",
+      "contracts.delete",
       "categories.view"
     ]
   },
@@ -1129,7 +1154,7 @@ DECISION: Return the four-role array directly in Role declaration order. Both pe
 <details>
 <summary>PUT /api/permissions/roles/{role}</summary>
 
-**Access** JWT + `permissions.manage`.  
+**Access** JWT + `permissions.edit`.
 **Query** None.  
 **Body** permissions (PermissionKey string array).
 
@@ -1149,14 +1174,14 @@ Replace defaults. Drop unknown keys and duplicates, sort in catalogue order. DEC
 }
 ```
 
-**ApiError** 401. 403. 400 invalid body. 404 unknown role. 400 ADMIN would lose permissions.manage.
+**ApiError** 401. 403. 400 invalid body. 404 unknown role. 400 ADMIN would lose a protected `permissions.*` key (view, create, edit, delete).
 
 </details>
 
 <details>
 <summary>GET /api/permissions/users/{id}</summary>
 
-**Access** JWT + `permissions.manage`.  
+**Access** JWT + `permissions.view`.
 **Query** None.  
 **Body** None.
 
@@ -1193,7 +1218,7 @@ Return current defaults, stored overrides and computed effective keys.
 <details>
 <summary>PUT /api/permissions/users/{id}</summary>
 
-**Access** JWT + `permissions.manage`.  
+**Access** JWT + `permissions.edit`.
 **Query** None.  
 **Body** granted and revoked (PermissionKey string arrays).
 
@@ -1226,7 +1251,7 @@ Replace both sets. Sanitize as for role updates. Keep grants outside the role de
 }
 ```
 
-**ApiError** 401. 403. 400 invalid body. 404 missing resource. 400 attempted ADMIN revoke of permissions.manage.
+**ApiError** 401. 403. 400 invalid body. 404 missing resource. 400 attempted ADMIN revoke of a protected `permissions.*` key (view, create, edit, delete).
 
 </details>
 
@@ -1246,7 +1271,7 @@ Seed all related records from `src/mocks/seed.ts`, preserving IDs, dates, Persia
 | Role | Initial permissions |
 |---|---|
 | ADMIN | Every catalogue key |
-| MANAGER | `dashboard.view`, `tickets.view`, `tickets.viewAll`, `tickets.create`, `tickets.edit`, `tickets.assign`, `tickets.changeStatus`, `tickets.comment`, `tickets.internalNotes`, `users.view`, `customers.view`, `customers.manage`, `contracts.view`, `contracts.manage`, `categories.view` |
+| MANAGER | `dashboard.view`, `tickets.view`, `tickets.viewAll`, `tickets.create`, `tickets.edit`, `tickets.assign`, `tickets.changeStatus`, `tickets.comment`, `tickets.internalNotes`, `users.view`, `customers.view`, `customers.create`, `customers.edit`, `customers.delete`, `contracts.view`, `contracts.create`, `contracts.edit`, `contracts.delete`, `categories.view` |
 | EXPERT | `dashboard.view`, `tickets.view`, `tickets.edit`, `tickets.changeStatus`, `tickets.comment`, `tickets.internalNotes`, `customers.view`, `contracts.view` |
 | CUSTOMER | `dashboard.view`, `tickets.view`, `tickets.create`, `tickets.comment` |
 

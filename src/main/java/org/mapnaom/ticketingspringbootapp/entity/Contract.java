@@ -42,6 +42,9 @@ public class Contract {
     @Column(nullable = false, length = 200)
     private String title;
 
+    @Column(name = "scan_filename")
+    private String scanFilename;
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "customer_id", nullable = false)
     private Customer customer;

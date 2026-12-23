@@ -15,5 +15,6 @@ public record ContractDto(
     LocalDate endDate,
     SlaLevel sla,
     ContractStatus status,
+    String scanFilename,
     Instant createdAt
 ) {}

@@ -41,20 +41,20 @@ public class UserController {
     }
 
     @PostMapping
-    @PreAuthorize("hasAuthority('users.manage')")
+    @PreAuthorize("hasAuthority('users.create')")
     @ResponseStatus(HttpStatus.CREATED)
     public UserDto create(@AuthenticationPrincipal AuthUser caller, @Valid @RequestBody UserRequest request) {
         return service.create(caller, request);
     }
 
     @PutMapping("/{id}")
-    @PreAuthorize("hasAuthority('users.manage')")
+    @PreAuthorize("hasAuthority('users.edit')")
     public UserDto update(@AuthenticationPrincipal AuthUser caller, @PathVariable long id, @Valid @RequestBody UserRequest request) {
         return service.update(caller, id, request);
     }
 
     @DeleteMapping("/{id}")
-    @PreAuthorize("hasAuthority('users.manage')")
+    @PreAuthorize("hasAuthority('users.delete')")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void delete(@AuthenticationPrincipal AuthUser caller, @PathVariable long id) {
         service.delete(caller, id);

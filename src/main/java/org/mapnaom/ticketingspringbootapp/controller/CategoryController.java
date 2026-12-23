@@ -41,20 +41,20 @@ public class CategoryController {
     }
 
     @PostMapping
-    @PreAuthorize("hasAuthority('categories.manage')")
+    @PreAuthorize("hasAuthority('categories.create')")
     @ResponseStatus(HttpStatus.CREATED)
     public CategoryDto create(@AuthenticationPrincipal AuthUser caller, @Valid @RequestBody CategoryRequest request) {
         return service.create(caller, request);
     }
 
     @PutMapping("/{id}")
-    @PreAuthorize("hasAuthority('categories.manage')")
+    @PreAuthorize("hasAuthority('categories.edit')")
     public CategoryDto update(@AuthenticationPrincipal AuthUser caller, @PathVariable long id, @Valid @RequestBody CategoryRequest request) {
         return service.update(caller, id, request);
     }
 
     @DeleteMapping("/{id}")
-    @PreAuthorize("hasAuthority('categories.manage')")
+    @PreAuthorize("hasAuthority('categories.delete')")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void delete(@AuthenticationPrincipal AuthUser caller, @PathVariable long id) {
         service.delete(caller, id);

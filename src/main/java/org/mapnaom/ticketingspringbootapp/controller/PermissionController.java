@@ -25,25 +25,25 @@ public class PermissionController {
     private final PermissionService service;
 
     @GetMapping("/roles")
-    @PreAuthorize("hasAuthority('permissions.manage')")
+    @PreAuthorize("hasAuthority('permissions.view')")
     public List<RolePermissionsDto> listRoles(@AuthenticationPrincipal AuthUser caller) {
         return service.listRoles(caller);
     }
 
     @PutMapping("/roles/{role}")
-    @PreAuthorize("hasAuthority('permissions.manage')")
+    @PreAuthorize("hasAuthority('permissions.edit')")
     public RolePermissionsDto updateRole(@AuthenticationPrincipal AuthUser caller, @PathVariable String role, @Valid @RequestBody UpdateRolePermissionsRequest request) {
         return service.updateRole(caller, role, request);
     }
 
     @GetMapping("/users/{id}")
-    @PreAuthorize("hasAuthority('permissions.manage')")
+    @PreAuthorize("hasAuthority('permissions.view')")
     public UserPermissionsDto getUser(@AuthenticationPrincipal AuthUser caller, @PathVariable long id) {
         return service.getUser(caller, id);
     }
 
     @PutMapping("/users/{id}")
-    @PreAuthorize("hasAuthority('permissions.manage')")
+    @PreAuthorize("hasAuthority('permissions.edit')")
     public UserPermissionsDto updateUser(@AuthenticationPrincipal AuthUser caller, @PathVariable long id, @Valid @RequestBody UpdateUserPermissionsRequest request) {
         return service.updateUser(caller, id, request);
     }

@@ -15,14 +15,25 @@ public enum PermissionKey {
     TICKETS_COMMENT("tickets.comment"),
     TICKETS_INTERNAL_NOTES("tickets.internalNotes"),
     USERS_VIEW("users.view"),
-    USERS_MANAGE("users.manage"),
+    USERS_CREATE("users.create"),
+    USERS_EDIT("users.edit"),
+    USERS_DELETE("users.delete"),
     CUSTOMERS_VIEW("customers.view"),
-    CUSTOMERS_MANAGE("customers.manage"),
+    CUSTOMERS_CREATE("customers.create"),
+    CUSTOMERS_EDIT("customers.edit"),
+    CUSTOMERS_DELETE("customers.delete"),
     CONTRACTS_VIEW("contracts.view"),
-    CONTRACTS_MANAGE("contracts.manage"),
+    CONTRACTS_CREATE("contracts.create"),
+    CONTRACTS_EDIT("contracts.edit"),
+    CONTRACTS_DELETE("contracts.delete"),
     CATEGORIES_VIEW("categories.view"),
-    CATEGORIES_MANAGE("categories.manage"),
-    PERMISSIONS_MANAGE("permissions.manage");
+    CATEGORIES_CREATE("categories.create"),
+    CATEGORIES_EDIT("categories.edit"),
+    CATEGORIES_DELETE("categories.delete"),
+    PERMISSIONS_VIEW("permissions.view"),
+    PERMISSIONS_CREATE("permissions.create"),
+    PERMISSIONS_EDIT("permissions.edit"),
+    PERMISSIONS_DELETE("permissions.delete");
 
     private final String authority;
 

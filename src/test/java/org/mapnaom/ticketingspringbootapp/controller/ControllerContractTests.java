@@ -18,15 +18,29 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 class ControllerContractTests {
+    private final ContractService contracts = mock(ContractService.class);
     private final CategoryService categories = mock(CategoryService.class);
     private final MockMvc api = MockMvcBuilders.standaloneSetup(
                     new OptionsController(), new AuthController(mock(AuthService.class)), new DashboardController(mock(DashboardService.class)),
                     new TicketController(mock(TicketService.class)), new CategoryController(categories),
                     new UserController(mock(UserService.class)), new CustomerController(mock(CustomerService.class)),
-                    new ContractController(mock(ContractService.class)), new PermissionController(mock(PermissionService.class)))
+                    new ContractController(contracts), new PermissionController(mock(PermissionService.class)))
             .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
             .setControllerAdvice(new ApiExceptionHandler())
             .build();
+
+    @Test
+    void downloadsContractScanAsAttachment(@org.junit.jupiter.api.io.TempDir Path directory) throws Exception {
+        byte[] bytes = "%PDF-1.7\n%%EOF".getBytes();
+        Path file = Files.write(directory.resolve("contract_8.pdf"), bytes);
+        when(contracts.downloadScan(8L)).thenReturn(new org.springframework.core.io.FileSystemResource(file));
+        api.perform(get("/api/contracts/8/scan/download"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(header().string("Content-Disposition", org.hamcrest.Matchers.startsWith("attachment;")))
+                .andExpect(content().contentType("application/pdf"))
+                .andExpect(content().bytes(bytes));
+    }
 
     @Test
     void exposesPersianOptionLabelsAndEnumValues() throws Exception {

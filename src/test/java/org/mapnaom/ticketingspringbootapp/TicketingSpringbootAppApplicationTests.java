@@ -1,6 +1,11 @@
 package org.mapnaom.ticketingspringbootapp;
 
 import java.util.UUID;
+import java.util.List;
+import java.util.Arrays;
+import org.mapnaom.ticketingspringbootapp.dto.permission.PermissionKey;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -151,6 +156,11 @@ class TicketingSpringbootAppApplicationTests {
         String response = api.perform(post("/api/auth/login").contentType("application/json")
                         .content(json.writeValueAsString(java.util.Map.of("username", name, "password", password))))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        if ("ADMIN".equals(role)) {
+            var expected = Arrays.stream(PermissionKey.values()).map(PermissionKey::authority).toList();
+            assertEquals(30, expected.size());
+            assertEquals(json.valueToTree(expected), json.readTree(response).get("user").get("permissions"));
+        }
         return "Bearer " + json.readTree(response).get("accessToken").asString();
     }
 
@@ -208,5 +218,113 @@ class TicketingSpringbootAppApplicationTests {
         db.update("UPDATE users SET active = false WHERE customer_id = 11");
         entities.clear();
         api.perform(get("/api/auth/me").header("Authorization", token)).andExpect(status().isUnauthorized());
+    }
+
+    private void expertAuthority(String key) {
+        db.update("DELETE FROM role_permissions WHERE role = 'EXPERT'");
+        db.update("INSERT INTO role_permissions(role, permission_key) VALUES ('EXPERT', ?)", key);
+    }
+
+    @Test
+    void mutationAuthoritiesAreIndependent() throws Exception {
+        String token = login("EXPERT", null);
+        for (String module : List.of("users", "customers", "contracts", "categories")) {
+            String url = "/api/" + module;
+            for (String action : List.of("create", "edit", "delete")) {
+                expertAuthority(module + "." + action);
+                // Invalid input and missing IDs distinguish authorized requests without changing data.
+                api.perform(post(url).header("Authorization", token).contentType("application/json").content("{}"))
+                        .andExpect(action.equals("create") ? status().isBadRequest() : status().isForbidden());
+                api.perform(put(url + "/999999").header("Authorization", token).contentType("application/json").content("{}"))
+                        .andExpect(action.equals("edit") ? status().isBadRequest() : status().isForbidden());
+                api.perform(delete(url + "/999999").header("Authorization", token))
+                        .andExpect(action.equals("delete") ? status().isNotFound() : status().isForbidden());
+            }
+        }
+    }
+
+    @Test
+    void alternativeReadAuthoritiesStillWork() throws Exception {
+        String customer = login("CUSTOMER", 1L);
+        for (String path : List.of("/categories", "/contracts", "/customers/1")) {
+            api.perform(get("/api" + path).header("Authorization", customer)).andExpect(status().isOk());
+        }
+        api.perform(get("/api/customers/2").header("Authorization", customer)).andExpect(status().isForbidden());
+        expertAuthority("tickets.assign");
+        api.perform(get("/api/users").header("Authorization", login("EXPERT", null)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.content.length()").value(1));
+    }
+
+    @Test
+    void permissionReadAndEditAreIndependentAndWritesAreSanitized() throws Exception {
+        String token = login("EXPERT", null);
+        long id = db.queryForObject("SELECT id FROM users WHERE role='EXPERT'", Long.class);
+        String roles = "/api/permissions/roles";
+        String user = "/api/permissions/users/" + id;
+        expertAuthority("permissions.view");
+        for (String path : List.of(roles, user)) {
+            api.perform(get(path).header("Authorization", token)).andExpect(status().isOk());
+        }
+        for (String path : List.of(roles + "/MANAGER", user)) {
+            api.perform(put(path).header("Authorization", token).contentType("application/json").content("{}"))
+                    .andExpect(status().isForbidden());
+        }
+        expertAuthority("permissions.edit");
+        for (String path : List.of(roles, user)) {
+            api.perform(get(path).header("Authorization", token)).andExpect(status().isForbidden());
+        }
+        String input = """
+                ["permissions.delete","bogus","users.manage","permissions.create","users.edit","users.edit"]
+                """;
+        var expected = List.of("users.edit", "permissions.create", "permissions.delete");
+        api.perform(put(roles + "/MANAGER").header("Authorization", token).contentType("application/json")
+                        .content("{\"permissions\":" + input + "}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.permissions").value(org.hamcrest.Matchers.equalTo(expected)));
+        api.perform(put(user).header("Authorization", token).contentType("application/json")
+                        .content("{\"granted\":" + input + "}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.granted").value(org.hamcrest.Matchers.equalTo(expected)));
+    }
+
+    @Test
+    void adminRetainsEachProtectedKey() throws Exception {
+        String token = login("ADMIN", null);
+        long id = db.queryForObject("SELECT id FROM users WHERE role='ADMIN'", Long.class);
+        var all = Arrays.stream(PermissionKey.values()).map(PermissionKey::authority).toList();
+        api.perform(get("/api/auth/me").header("Authorization", token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.permissions").value(org.hamcrest.Matchers.equalTo(all)));
+        for (String key : all.subList(26, 30)) {
+            var remaining = all.stream().filter(k -> !key.equals(k)).toList();
+            api.perform(put("/api/permissions/roles/ADMIN").header("Authorization", token)
+                            .contentType("application/json").content(json.writeValueAsString(java.util.Map.of("permissions", remaining))))
+                    .andExpect(status().isBadRequest());
+            api.perform(put("/api/permissions/users/" + id).header("Authorization", token)
+                            .contentType("application/json").content(json.writeValueAsString(java.util.Map.of("revoked", List.of(key)))))
+                    .andExpect(status().isBadRequest());
+        }
+    }
+
+    @Test
+    void migrationExpandsLegacyRowsAndProtectsAdmins() {
+        db.update("DELETE FROM role_permissions");
+        db.update("INSERT INTO role_permissions(role,permission_key) VALUES ('EXPERT','users.manage'),('EXPERT','users.edit')");
+        db.update("""
+                INSERT INTO users(id,username,password,full_name,email,role,active,created_at)
+                VALUES (101,'a','x','A','a@test','ADMIN',true,now()),(102,'b','x','B','b@test','EXPERT',true,now())
+                """);
+        db.update("""
+                INSERT INTO user_permission_overrides(user_id,permission_key,type) VALUES
+                (101,'permissions.manage','REVOKED'),(102,'permissions.manage','REVOKED'),
+                (102,'permissions.edit','GRANTED'),(102,'users.manage','GRANTED'),(102,'users.edit','REVOKED')
+                """);
+        new ResourceDatabasePopulator(new ClassPathResource("db/migration/V5__granular_permissions.sql"))
+                .execute(db.getDataSource());
+        assertEquals(30, db.queryForObject("SELECT count(*) FROM role_permissions WHERE role='ADMIN'", Integer.class));
+        assertEquals(List.of("users.create", "users.delete", "users.edit"), db.queryForList(
+                "SELECT permission_key FROM role_permissions WHERE role='EXPERT' ORDER BY permission_key", String.class));
+        assertEquals(List.of("102:permissions.create:REVOKED", "102:permissions.delete:REVOKED",
+                "102:permissions.edit:REVOKED", "102:permissions.view:REVOKED", "102:users.create:GRANTED",
+                "102:users.delete:GRANTED", "102:users.edit:REVOKED"), db.queryForList(
+                "SELECT user_id || ':' || permission_key || ':' || type FROM user_permission_overrides ORDER BY permission_key",
+                String.class));
     }
 }

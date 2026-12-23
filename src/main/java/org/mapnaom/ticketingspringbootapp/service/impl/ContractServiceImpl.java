@@ -15,6 +15,8 @@ import org.mapnaom.ticketingspringbootapp.mapper.ContractMapper;
 import org.mapnaom.ticketingspringbootapp.repository.CustomerRepository;
 import org.mapnaom.ticketingspringbootapp.dto.permission.PermissionKey;
 import java.util.Objects;
+import org.springframework.core.io.FileSystemResource;
+import org.springframework.web.multipart.MultipartFile;
 
 @Service
 @Transactional
@@ -24,6 +26,7 @@ public class ContractServiceImpl implements ContractService {
     private final TicketRepository tickets;
     private final ContractMapper mapper;
     private final CustomerRepository customers;
+    private final ContractScanStorage scans;
 
     @Override
     @Transactional(readOnly = true)
@@ -43,16 +46,22 @@ public class ContractServiceImpl implements ContractService {
     }
 
     @Override
-    public ContractDto create(AuthUser caller, ContractRequest request) {
-        return save(new Contract(), request);
+    @Transactional(readOnly = true)
+    public FileSystemResource downloadScan(long id) {
+        return scans.load(ServiceSupport.get(repository, id).getScanFilename());
     }
 
     @Override
-    public ContractDto update(AuthUser caller, long id, ContractRequest request) {
-        return save(repository.lockById(id).orElseThrow(ServiceSupport::missing), request);
+    public ContractDto create(AuthUser caller, ContractRequest request, MultipartFile scan) {
+        return save(new Contract(), request, scan);
     }
 
-    private ContractDto save(Contract row, ContractRequest request) {
+    @Override
+    public ContractDto update(AuthUser caller, long id, ContractRequest request, MultipartFile scan) {
+        return save(repository.lockById(id).orElseThrow(ServiceSupport::missing), request, scan);
+    }
+
+    private ContractDto save(Contract row, ContractRequest request, MultipartFile scan) {
         ServiceSupport.requireUnique(repository.idByCode(request.code().strip()), row.getId(), "code");
         if (row.getId() != null && row.getCustomer().getId() != request.customerId() && tickets.existsByContractId(row.getId())) {
             throw ServiceSupport.conflict();
@@ -60,7 +69,9 @@ public class ContractServiceImpl implements ContractService {
         if (request.endDate().isBefore(request.startDate())) throw ServiceSupport.invalid("تاریخ پایان نمی‌تواند قبل از تاریخ شروع باشد.");
         row.setCustomer(ServiceSupport.reference(customers, request.customerId()));
         mapper.update(request, row);
-        return mapper.toDto(repository.saveAndFlush(row));
+        Contract saved = repository.saveAndFlush(row);
+        if (scan != null) saved.setScanFilename(scans.store(saved, scan));
+        return mapper.toDto(saved);
     }
 
     @Override
