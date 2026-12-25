@@ -34,14 +34,21 @@ public class AuthServiceImpl implements AuthService {
     @Override
     public LoginResponse login(LoginRequest request) {
         String username = request.username().strip();
+        org.springframework.security.core.Authentication authenticated;
+        if (request.password().getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 72) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "نام کاربری یا گذرواژه نادرست است.");
+        }
         try {
-            loginManager.authenticate(UsernamePasswordAuthenticationToken.unauthenticated(username, request.password()));
+            authenticated = loginManager.authenticate(UsernamePasswordAuthenticationToken.unauthenticated(username, request.password()));
         } catch (BadCredentialsException ex) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "نام کاربری یا گذرواژه نادرست است.");
         } catch (DisabledException ex) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "حساب کاربری غیرفعال است.");
         }
-        User user = users.findByUsernameIgnoreCase(username).orElseThrow();
+        var identity = (org.mapnaom.ticketingspringbootapp.config.LoginPrincipal) authenticated.getPrincipal();
+        User user = users.lockById(identity.id())
+                .filter(row -> row.isActive() && row.getVersion() == identity.version())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "احراز هویت ناموفق بود."));
         Instant now = Instant.now();
         String token = Jwts.builder().subject(user.getId().toString()).issuedAt(Date.from(now))
                 .expiration(Date.from(now.plusSeconds(LIFETIME_SECONDS))).signWith(jwtKey, Jwts.SIG.HS256).compact();

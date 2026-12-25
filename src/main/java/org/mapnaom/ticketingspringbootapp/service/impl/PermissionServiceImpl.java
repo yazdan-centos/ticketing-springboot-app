@@ -37,9 +37,9 @@ public class PermissionServiceImpl implements PermissionService {
         if (key != null) keys.add(key);
     }
 
-    private static EnumSet<PermissionKey> sanitize(List<PermissionKey> input) {
+    private static EnumSet<PermissionKey> sanitize(List<String> input) {
         EnumSet<PermissionKey> result = EnumSet.noneOf(PermissionKey.class);
-        if (input != null) input.stream().filter(Objects::nonNull).forEach(result::add);
+        if (input != null) input.forEach(key -> add(result, key));
         return result;
     }
 
@@ -94,8 +94,8 @@ public class PermissionServiceImpl implements PermissionService {
 
     @Override
     public UserPermissionsDto updateUser(AuthUser caller, long id, UpdateUserPermissionsRequest request) {
+        User user = users.lockById(id).orElseThrow(ServiceSupport::missing);
         lockPermissions();
-        User user = ServiceSupport.get(users, id);
         var base = defaults(user.getRole());
         var grants = sanitize(request.granted());
         var revokes = sanitize(request.revoked());

@@ -78,12 +78,14 @@ public class TicketServiceImpl implements TicketService {
 
     private User assignee(Long id) {
         if (id == null) return null;
-        return users.findById(id).filter(u -> u.isActive() && u.getRole() != Role.CUSTOMER)
+        if (id <= 0) throw ServiceSupport.invalid("شناسه کاربر معتبر نیست.");
+        return users.lockById(id).filter(u -> u.isActive() && u.getRole() != Role.CUSTOMER)
                 .orElseThrow(() -> ServiceSupport.invalid("کاربر انتخاب‌شده قابل ارجاع نیست."));
     }
 
     private void edit(AuthUser caller, Ticket ticket, TicketRequest request) {
         long customerId = caller.customerId() == null ? request.customerId() : caller.customerId();
+        if (customerId <= 0) throw ServiceSupport.invalid("شناسه مشتری معتبر نیست.");
         ticket.setCustomer(ServiceSupport.reference(customers, customerId));
         ticket.setCategory(ServiceSupport.reference(categories, request.categoryId()));
         Contract contract = request.contractId() == null ? null : contracts.lockById(request.contractId())
@@ -92,7 +94,12 @@ public class TicketServiceImpl implements TicketService {
         ticket.setContract(contract);
         if (ServiceSupport.has(caller, PermissionKey.TICKETS_ASSIGN)) ticket.setAssignee(assignee(request.assigneeId()));
         mapper.update(request, ticket);
-        ticket.setUpdatedAt(Instant.now());
+        if (ticket.getId() != null) touch(ticket);
+    }
+
+    private static void touch(Ticket ticket) {
+        Instant now = Instant.now();
+        ticket.setUpdatedAt(now.isAfter(ticket.getUpdatedAt()) ? now : ticket.getUpdatedAt().plusNanos(1000));
     }
 
     @Override
@@ -125,23 +132,27 @@ public class TicketServiceImpl implements TicketService {
 
     @Override
     public void delete(AuthUser caller, long id) {
-        tickets.delete(load(caller, id, true));
+        Ticket ticket = load(caller, id, true);
+        tickets.delete(ticket);
     }
 
-    @Override
-    public TicketDetail changeStatus(AuthUser caller, long id, StatusChangeRequest request) {
-        Ticket ticket = load(caller, id, true);
-        TicketStatus next = request.status();
-        boolean allowed = switch (ticket.getStatus()) {
+    static boolean canTransition(TicketStatus current, TicketStatus next) {
+        return switch (current) {
             case OPEN -> next != TicketStatus.OPEN;
             case IN_PROGRESS -> next == TicketStatus.WAITING_CUSTOMER || next == TicketStatus.RESOLVED || next == TicketStatus.CLOSED;
             case WAITING_CUSTOMER -> next == TicketStatus.IN_PROGRESS || next == TicketStatus.RESOLVED || next == TicketStatus.CLOSED;
             case RESOLVED -> next == TicketStatus.IN_PROGRESS || next == TicketStatus.CLOSED;
             case CLOSED -> next == TicketStatus.IN_PROGRESS;
         };
-        if (!allowed) throw ServiceSupport.invalid("تغییر وضعیت انتخاب‌شده مجاز نیست.");
+    }
+
+    @Override
+    public TicketDetail changeStatus(AuthUser caller, long id, StatusChangeRequest request) {
+        Ticket ticket = load(caller, id, true);
+        TicketStatus next = request.status();
+        if (!canTransition(ticket.getStatus(), next)) throw ServiceSupport.invalid("تغییر وضعیت انتخاب‌شده مجاز نیست.");
         ticket.setStatus(next);
-        ticket.setUpdatedAt(Instant.now());
+        touch(ticket);
         tickets.flush();
         return detail(caller, ticket);
     }
@@ -151,7 +162,7 @@ public class TicketServiceImpl implements TicketService {
         Ticket ticket = load(caller, id, true);
         ticket.setAssignee(assignee(request.assigneeId()));
         if (ticket.getAssignee() != null && ticket.getStatus() == TicketStatus.OPEN) ticket.setStatus(TicketStatus.IN_PROGRESS);
-        ticket.setUpdatedAt(Instant.now());
+        touch(ticket);
         tickets.flush();
         return detail(caller, ticket);
     }
@@ -174,7 +185,7 @@ public class TicketServiceImpl implements TicketService {
         comment.setBody(request.body().strip());
         comments.saveAndFlush(comment);
         ticket.getComments().add(comment);
-        ticket.setUpdatedAt(comment.getCreatedAt());
+        touch(ticket);
         List<AttachmentDto> saved = new ArrayList<>();
         for (MultipartFile file : files) {
             String name = Objects.toString(file.getOriginalFilename(), "").replace('\\', '/');

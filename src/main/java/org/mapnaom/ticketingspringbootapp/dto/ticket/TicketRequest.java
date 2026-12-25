@@ -12,7 +12,7 @@ public record TicketRequest(
     @JsonProperty(required = true) @NotBlank @Size(max = 4000) String description,
     @JsonProperty(required = true) @NotNull TicketPriority priority,
     @JsonProperty(required = true) @Positive long categoryId,
-    @JsonProperty(required = true) @Positive long customerId,
+    @JsonProperty(required = true) long customerId,
     @JsonProperty(required = true) @Positive Long contractId,
-    @JsonProperty(required = true) @Positive Long assigneeId
+    @JsonProperty(required = true) Long assigneeId
 ) {}

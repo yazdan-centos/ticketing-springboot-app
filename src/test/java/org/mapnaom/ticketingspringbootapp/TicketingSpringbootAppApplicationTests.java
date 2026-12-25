@@ -1,6 +1,13 @@
 package org.mapnaom.ticketingspringbootapp;
 
+import java.nio.file.Files;
 import java.util.UUID;
+import org.mapnaom.ticketingspringbootapp.config.StoragePaths;
+import org.mapnaom.ticketingspringbootapp.migration.V6__externalize_ticket_attachments;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.jdbc.datasource.DataSourceUtils;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.List;
 import java.util.Arrays;
 import org.mapnaom.ticketingspringbootapp.dto.permission.PermissionKey;
@@ -23,7 +30,8 @@ import static org.springframework.security.test.web.servlet.setup.SecurityMockMv
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-@SpringBootTest(properties = {"ticketing.jwt-secret=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", "ticketing.seed.enabled=false"})
+@SpringBootTest(properties = {"ticketing.jwt-secret=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", "ticketing.seed.enabled=false",
+        "app.storage-config=target/test-classes/test-storage.xml"})
 @Transactional
 class TicketingSpringbootAppApplicationTests {
     @Autowired WebApplicationContext context;
@@ -52,7 +60,7 @@ class TicketingSpringbootAppApplicationTests {
     void categoryUniquenessUsesTheTrimmedNameAndAllowsEditingItsOwner() throws Exception {
         String admin = login("ADMIN", null);
         String category = """
-                {"name":" Support ","description":null,"active":true}
+                {"name":" Support ","version":0,"description":null,"active":true}
                 """;
         api.perform(put("/api/categories/1").header("Authorization", admin)
                         .contentType("application/json").content(category))
@@ -190,7 +198,7 @@ class TicketingSpringbootAppApplicationTests {
         String username = UUID.randomUUID().toString();
         String user = api.perform(post("/api/users").header("Authorization", admin).contentType("application/json")
                         .content(json.writeValueAsString(new org.mapnaom.ticketingspringbootapp.dto.user.UserRequest(username, "Support",
-                                "support@example.test", null, org.mapnaom.ticketingspringbootapp.enums.Role.EXPERT, true, null, username))))
+                                "support@example.test", null, org.mapnaom.ticketingspringbootapp.enums.Role.EXPERT, true, null, username, null))))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.passwordHash").doesNotExist())
                 .andReturn().getResponse().getContentAsString();
         long expertId = json.readTree(user).get("id").asLong();
@@ -305,7 +313,9 @@ class TicketingSpringbootAppApplicationTests {
 
     @Test
     void migrationExpandsLegacyRowsAndProtectsAdmins() {
-        db.update("DELETE FROM role_permissions");
+        // Recreate the pre-V5 fixture in transaction-local tables, without removing current constraints.
+        db.execute("CREATE TEMP TABLE role_permissions (LIKE public.role_permissions INCLUDING ALL) ON COMMIT DROP");
+        db.execute("CREATE TEMP TABLE user_permission_overrides (LIKE public.user_permission_overrides INCLUDING ALL) ON COMMIT DROP");
         db.update("INSERT INTO role_permissions(role,permission_key) VALUES ('EXPERT','users.manage'),('EXPERT','users.edit')");
         db.update("""
                 INSERT INTO users(id,username,password,full_name,email,role,active,created_at)
@@ -326,5 +336,190 @@ class TicketingSpringbootAppApplicationTests {
                 "102:users.delete:GRANTED", "102:users.edit:REVOKED"), db.queryForList(
                 "SELECT user_id || ':' || permission_key || ':' || type FROM user_permission_overrides ORDER BY permission_key",
                 String.class));
+    }
+
+    @Test
+    void malformedWritesNeverReplacePermissionsOrCreateRecords() throws Exception {
+        String token = login("ADMIN", null);
+        long id = db.queryForObject("SELECT id FROM users WHERE role='ADMIN'", Long.class);
+        db.update("INSERT INTO user_permission_overrides(user_id,permission_key,type) VALUES (?,'users.view','REVOKED')", id);
+        for (String invalid : List.of("0", "true", "null", "{}", "[]", "1.9")) {
+            for (var entry : java.util.Map.of("roles/CUSTOMER", "permissions", "users/" + id, "revoked").entrySet()) {
+                api.perform(put("/api/permissions/" + entry.getKey()).header("Authorization", token)
+                        .contentType("application/json").content("{\"" + entry.getValue() + "\":[" + invalid + "]}"))
+                        .andExpect(status().isBadRequest());
+            }
+        }
+        assertEquals(2, db.queryForObject("SELECT count(*) FROM role_permissions WHERE role='CUSTOMER'", Integer.class));
+        assertEquals(1, db.queryForObject("SELECT count(*) FROM user_permission_overrides WHERE user_id=?", Integer.class, id));
+        String valid = """
+                {"title":"Printer","description":"Offline","priority":"LOW","customerId":1,
+                 "categoryId":1,"contractId":null,"assigneeId":null}
+                """;
+        for (String input : List.of(valid.replace("null}", "1.9}"), valid.replace("\"LOW\"", "2"),
+                valid.replace("\"customerId\":1", "\"customerId\":\"1\""), valid.replace("\"Printer\"", "12345"))) {
+            api.perform(post("/api/tickets").header("Authorization", token).contentType("application/json").content(input))
+                    .andExpect(status().isBadRequest());
+        }
+        for (String value : List.of("1", "\"true\"", "null")) {
+            api.perform(post("/api/categories").header("Authorization", token).contentType("application/json")
+                            .content("{\"name\":\"New\",\"description\":null,\"active\":" + value + "}"))
+                    .andExpect(status().isBadRequest());
+        }
+        api.perform(multipart("/api/tickets/1/comments").file(new MockMultipartFile("comment", "", "application/json",
+                        "{\"body\":\"note\",\"internal\":\"false\"}".getBytes())).header("Authorization", token))
+                .andExpect(status().isBadRequest());
+        assertEquals(0, db.queryForObject("SELECT count(*) FROM tickets", Integer.class));
+    }
+
+    @Test
+    void categoryVersionIsRequiredAndStaleWritesConflict() throws Exception {
+        var token = login("ADMIN", null);
+        for (int expected : new int[]{400, 200, 409}) {
+            String version = expected == 400 ? "" : ",\"version\":0";
+            api.perform(put("/api/categories/1").header("Authorization", token).contentType("application/json")
+                            .content("{\"name\":\"Edited\",\"description\":null,\"active\":true" + version + "}"))
+                    .andExpect(status().is(expected));
+        }
+        assertEquals(1L, db.queryForObject("SELECT version FROM categories WHERE id=1", Long.class));
+    }
+
+    @Test
+    void passwordBoundariesAreMeasuredInUtf8() throws Exception {
+        var token = login("ADMIN", null);
+        for (String password : List.of("", "12345", "a".repeat(73), "ش".repeat(37), "123456", "ش".repeat(36))) {
+            var body = new org.mapnaom.ticketingspringbootapp.dto.user.UserRequest("name" + password.length(), "Test",
+                    password.length() + "@test.local", null, org.mapnaom.ticketingspringbootapp.enums.Role.EXPERT,
+                    true, null, password, null);
+            var result = api.perform(post("/api/users").header("Authorization", token).contentType("application/json")
+                    .content(json.writeValueAsString(body)));
+            if (password.length() == 6 || password.length() == 36) result.andExpect(status().isCreated());
+            else result.andExpect(status().isBadRequest()).andExpect(jsonPath("$.fieldErrors.password").exists());
+        }
+    }
+
+    @Test
+    void deletionAndRelationshipGuards() throws Exception {
+        String admin = login("ADMIN", null);
+        long adminId = db.queryForObject("SELECT id FROM users WHERE role='ADMIN'", Long.class);
+        api.perform(delete("/api/users/" + adminId).header("Authorization", admin)).andExpect(status().isConflict());
+        String owner = login("CUSTOMER", 1L);
+        long ownerId = db.queryForObject("SELECT id FROM users WHERE customer_id=1", Long.class);
+        api.perform(delete("/api/customers/1").header("Authorization", admin)).andExpect(status().isConflict());
+        api.perform(post("/api/tickets").header("Authorization", owner).contentType("application/json").content("""
+                {"title":"Printer","description":"Offline","priority":"LOW","categoryId":1,
+                 "customerId":-1,"assigneeId":-1,"contractId":null}
+                """)).andExpect(status().isCreated()).andExpect(jsonPath("$.customerId").value(1))
+                .andExpect(jsonPath("$.assigneeId").isEmpty());
+        api.perform(delete("/api/users/" + ownerId).header("Authorization", admin)).andExpect(status().isConflict());
+        api.perform(delete("/api/categories/1").header("Authorization", admin)).andExpect(status().isConflict());
+        db.update("UPDATE tickets SET customer_id=2");
+        api.perform(delete("/api/customers/2").header("Authorization", admin)).andExpect(status().isConflict());
+        String contract = """
+                {"code":"CT-TEST","title":"Support","customerId":11,"startDate":"2026-01-01",
+                 "endDate":"2026-12-31","sla":"BASIC","status":"ACTIVE"}
+                """;
+        api.perform(post("/api/contracts").header("Authorization", admin).contentType("application/json")
+                .content(contract.replace("2026-12", "2025-12"))).andExpect(status().isBadRequest());
+        api.perform(post("/api/contracts").header("Authorization", admin).contentType("application/json")
+                .content(contract)).andExpect(status().isCreated());
+        api.perform(post("/api/contracts").header("Authorization", admin).contentType("application/json")
+                .content(contract.replace("CT-TEST", "ct-test"))).andExpect(status().isConflict());
+        api.perform(delete("/api/customers/11").header("Authorization", admin)).andExpect(status().isConflict());
+    }
+
+    @Test
+    void invalidCustomerDataAndDeletedIdentity() throws Exception {
+        String admin = login("ADMIN", null);
+        String payload = """
+                {"name":"client","contactName":"contact","email":"a@test.local","phone":"invalid","active":true,"address":null}
+                """;
+        for (String invalid : List.of(payload, payload.replace("a@test.local", "bad").replace("invalid", "02112345678"))) {
+            api.perform(post("/api/customers").header("Authorization", admin).contentType("application/json")
+                    .content(invalid)).andExpect(status().isBadRequest());
+        }
+        String token = login("EXPERT", null);
+        db.update("DELETE FROM users WHERE role='EXPERT'");
+        entities.clear();
+        api.perform(get("/api/auth/me").header("Authorization", token)).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void strictScalarTypesAndNullablePermissionLists() throws Exception {
+        var token = login("ADMIN", null);
+        for (String role : List.of("0", "\"EXPERT\"")) {
+            for (String password : List.of("123456", "\"valid-password\"")) {
+                if (role.startsWith("\"") && password.startsWith("\"")) continue;
+                api.perform(post("/api/users").header("Authorization", token).contentType("application/json")
+                                .content("""
+                                        {"username":"employee","fullName":"Employee","email":"a@test.local",
+                                         "phone":null,"active":true,"customerId":null,"role":%s,"password":%s}
+                                        """.formatted(role, password))).andExpect(status().isBadRequest());
+            }
+        }
+        for (String body : List.of("{\"permissions\":null}", "{}")) {
+            api.perform(put("/api/permissions/roles/CUSTOMER").header("Authorization", token)
+                            .contentType("application/json").content(body))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.permissions").isEmpty());
+        }
+        api.perform(post("/api/auth/login").contentType("application/json")
+                        .content("{\"username\":12345,\"password\":123456}"))
+                .andExpect(status().isBadRequest());
+        api.perform(post("/api/tickets/1/status").header("Authorization", token)
+                        .contentType("application/json").content("{\"status\":1}"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Autowired StoragePaths paths;
+
+    @Test
+    void ticketAttachmentUsesDiskAndEnforcesInternalVisibility() throws Exception {
+        String admin = login("ADMIN", null);
+        String customer = login("CUSTOMER", 1L);
+        var ticket = api.perform(post("/api/tickets").header("Authorization", admin)
+                        .contentType("application/json").content("""
+                                {"title":"Printer","description":"Offline","priority":"LOW","customerId":1,
+                                 "categoryId":1,"contractId":null,"assigneeId":null}
+                                """)).andExpect(status().isCreated()).andReturn().getResponse();
+        long ticketId = json.readTree(ticket.getContentAsString()).get("id").asLong();
+        byte[] bytes = {0, 1, -1, 3};
+        var comment = new MockMultipartFile("comment", "", "application/json",
+                """
+                {"body":"Internal note","internal":true}
+                """.getBytes());
+        var upload = new MockMultipartFile("files", "../note.bin", "application/octet-stream", bytes);
+        var response = api.perform(multipart("/api/tickets/{id}/comments", ticketId)
+                        .file(comment).file(upload).header("Authorization", admin))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.attachments[0].fileName").value("note.bin"))
+                .andExpect(jsonPath("$.attachments[0].size").value(4)).andReturn().getResponse();
+        long id = json.readTree(response.getContentAsString()).get("attachments").get(0).get("id").asLong();
+        UUID key = db.queryForObject("SELECT storage_key FROM comment_attachments WHERE id=?", UUID.class, id);
+        var file = paths.attachments().resolve(key.toString());
+        assertArrayEquals(bytes, Files.readAllBytes(file));
+        String url = "/api/tickets/" + ticketId + "/attachments/" + id + "/download";
+        api.perform(get(url).header("Authorization", customer)).andExpect(status().isNotFound());
+        api.perform(get(url).header("Authorization", admin)).andExpect(status().isOk()).andExpect(content().bytes(bytes));
+        Files.delete(file);
+        api.perform(get(url).header("Authorization", admin)).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void migratesExistingBinaryAttachments(@Autowired V6__externalize_ticket_attachments migration) throws Exception {
+        db.execute("CREATE TEMP TABLE comment_attachments(id bigint PRIMARY KEY, content bytea NOT NULL) ON COMMIT DROP");
+        db.update("INSERT INTO comment_attachments VALUES (1, ?), (2, ?)", new byte[]{1, 0, -1}, new byte[]{2, 0, -1});
+        var context = org.mockito.Mockito.mock(org.flywaydb.core.api.migration.Context.class);
+        org.mockito.Mockito.when(context.getConnection()).thenReturn(DataSourceUtils.getConnection(db.getDataSource()));
+        migration.migrate(context);
+        var keys = db.queryForList("SELECT storage_key FROM comment_attachments WHERE file_size=3 ORDER BY id", UUID.class);
+        assertEquals(2, keys.size());
+        for (int i = 0; i < keys.size(); i++) {
+            var file = paths.attachments().resolve(keys.get(i).toString());
+            try {
+                assertArrayEquals(new byte[]{(byte) (i + 1), 0, -1}, Files.readAllBytes(file));
+            } finally {
+                Files.deleteIfExists(file);
+            }
+        }
+        assertTrue(db.queryForList("SELECT * FROM comment_attachments").stream().noneMatch(row -> row.containsKey("content")));
     }
 }

@@ -10,5 +10,6 @@ public record CustomerDto(
     String email,
     String address,
     boolean active,
-    Instant createdAt
+    Instant createdAt,
+    long version
 ) {}

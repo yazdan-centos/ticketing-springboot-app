@@ -37,6 +37,9 @@ public class User {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    @jakarta.persistence.Version
+    private long version;
+
     @Column(nullable = false, unique = true, length = 50)
     private String username;
 

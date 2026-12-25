@@ -17,5 +17,11 @@ public record UserRequest(
     @JsonProperty(required = true) @NotNull Role role,
     @JsonProperty(required = true) boolean active,
     @JsonProperty(required = true) @Positive Long customerId,
-     String password
-) {}
+    String password,
+    Long version
+) {
+    @Override
+    public String toString() {
+        return "UserRequest[redacted]";
+    }
+}

@@ -23,13 +23,31 @@ public class ApiExceptionHandler {
     public ResponseEntity<ApiError> invalidFields(MethodArgumentNotValidException ex, HttpServletRequest request) {
         Map<String, String> fields = new LinkedHashMap<>();
         ex.getBindingResult().getFieldErrors().forEach(error ->
-                fields.putIfAbsent(error.getField(), error.getDefaultMessage()));
+                fields.putIfAbsent(error.getField(), INVALID));
         return error(HttpStatus.BAD_REQUEST, INVALID, fields, request);
     }
 
-    @ExceptionHandler({HttpMessageNotReadableException.class, MethodArgumentTypeMismatchException.class})
+    @ExceptionHandler({HttpMessageNotReadableException.class, MethodArgumentTypeMismatchException.class,
+            org.springframework.web.multipart.support.MissingServletRequestPartException.class})
     public ResponseEntity<ApiError> invalidInput(HttpServletRequest request) {
         return error(HttpStatus.BAD_REQUEST, INVALID, null, request);
+    }
+
+    @ExceptionHandler(org.mapnaom.ticketingspringbootapp.service.InvalidFieldException.class)
+    public ResponseEntity<ApiError> invalidField(org.mapnaom.ticketingspringbootapp.service.InvalidFieldException ex,
+                                                  HttpServletRequest request) {
+        return error(HttpStatus.BAD_REQUEST, INVALID, Map.of(ex.getField(), ex.getMessage()), request);
+    }
+
+    @ExceptionHandler({org.springframework.dao.ConcurrencyFailureException.class,
+            jakarta.persistence.OptimisticLockException.class})
+    public ResponseEntity<ApiError> stale(HttpServletRequest request) {
+        return error(HttpStatus.CONFLICT, "اطلاعات تغییر کرده است. صفحه را تازه‌سازی کنید.", null, request);
+    }
+
+    @ExceptionHandler(org.springframework.web.multipart.MaxUploadSizeExceededException.class)
+    public ResponseEntity<ApiError> oversized(HttpServletRequest request) {
+        return error(HttpStatus.CONTENT_TOO_LARGE, "حجم فایل بیشتر از حد مجاز است.", null, request);
     }
 
     @ExceptionHandler(AccessDeniedException.class)
@@ -49,14 +67,32 @@ public class ApiExceptionHandler {
         String message = "این عملیات با اطلاعات موجود تداخل دارد.";
         Map<String, String> fields = null;
         for (Throwable cause = ex; cause != null; cause = cause.getCause()) {
-            if (cause instanceof org.hibernate.exception.ConstraintViolationException violation) {
-                String field = switch (String.valueOf(violation.getConstraintName())) {
+            if (cause instanceof org.postgresql.util.PSQLException pg && pg.getServerErrorMessage() != null) {
+                String name = String.valueOf(pg.getServerErrorMessage().getConstraint());
+                String field = switch (name) {
                     case "users_username_folded", "uk_users_username" -> "username";
                     case "contracts_code_folded", "uk_contracts_code" -> "code";
                     case "uk_users_email" -> "email";
                     case "uk_categories_name" -> "name";
+                    case "ck_users_role", "ck_role_permissions_role" -> "role";
+                    case "ck_users_role_customer" -> "customerId";
+                    case "ck_contracts_date_range" -> "endDate";
+                    case "ck_contracts_sla" -> "sla";
+                    case "ck_contracts_status", "ck_tickets_status" -> "status";
+                    case "ck_tickets_priority" -> "priority";
+                    case "ck_ticket_comments_author_role" -> "authorRole";
+                    case "ck_tickets_timestamp_order" -> "updatedAt";
+                    case "ck_comment_attachments_file_size" -> "files";
+                    case "ck_user_permission_overrides_type", "fk_role_permission_key", "fk_override_permission_key" -> "permissions";
+                    case "fk_tickets_contract_customer" -> "contractId";
                     default -> "";
                 };
+                boolean ticketMismatch = name.equals("fk_tickets_contract_customer")
+                        && request.getRequestURI().contains("/tickets") && !request.getMethod().equals("DELETE");
+                if ("23514".equals(pg.getSQLState()) || ticketMismatch || field.equals("permissions")) {
+                    String reason = ticketMismatch ? "قرارداد متعلق به مشتری نیست." : INVALID;
+                    return error(HttpStatus.BAD_REQUEST, reason, field.isEmpty() ? null : Map.of(field, reason), request);
+                }
                 if (!field.isEmpty()) fields = Map.of(field, message);
                 break;
             }

@@ -53,7 +53,9 @@ public class UserServiceImpl implements UserService {
 
     @Override
     public UserDto update(AuthUser caller, long id, UserRequest request) {
-        return save(ServiceSupport.get(repository, id), request);
+        var row = repository.lockById(id).orElseThrow(ServiceSupport::missing);
+        ServiceSupport.requireVersion(request.version(), row.getVersion());
+        return save(row, request);
     }
 
     private UserDto save(User row, UserRequest request) {
@@ -64,7 +66,11 @@ public class UserServiceImpl implements UserService {
         if (request.role() == Role.CUSTOMER && request.customerId() == null) throw ServiceSupport.invalid("مشتری الزامی است.");
         row.setCustomer(request.role() == Role.CUSTOMER ? ServiceSupport.reference(customers, request.customerId()) : null);
         if (row.getId() == null || request.password() != null && !request.password().isEmpty()) {
-            if (request.password() == null || request.password().length() < 6) throw ServiceSupport.invalid("گذرواژه کوتاه است.");
+            if (request.password() == null || request.password().length() < 6
+                    || request.password().getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 72) {
+                throw new org.mapnaom.ticketingspringbootapp.service.InvalidFieldException("password",
+                        "گذرواژه باید حداقل شش نویسه و حداکثر ۷۲ بایت باشد.");
+            }
             row.setPassword(passwords.encode(request.password()));
         }
         return mapper.toDto(repository.saveAndFlush(row));

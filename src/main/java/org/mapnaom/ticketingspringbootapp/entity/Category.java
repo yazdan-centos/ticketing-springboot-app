@@ -25,6 +25,9 @@ public class Category {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    @jakarta.persistence.Version
+    private long version;
+
     @Column(nullable = false, unique = true, length = 100)
     private String name;
 

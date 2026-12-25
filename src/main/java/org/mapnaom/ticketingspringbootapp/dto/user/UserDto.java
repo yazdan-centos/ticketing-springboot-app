@@ -13,5 +13,6 @@ public record UserDto(
     boolean active,
     Long customerId,
     String customerName,
-    Instant createdAt
+    Instant createdAt,
+    long version
 ) {}

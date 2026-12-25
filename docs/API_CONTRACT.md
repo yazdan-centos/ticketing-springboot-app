@@ -1,6 +1,6 @@
 # Ticketing API contract
 
-Spring Boot 3.4 · Java 21 · React 18 client. All paths include `/api`. Send and receive JSON (`application/json`), except that 204 has an empty body. Examples are illustrative records. Path `{id}` is an integer resource ID, and `{role}` is a case-sensitive Role.
+Spring Boot 4.2 · Java 17 · React 18 client. All paths include `/api`. Send and receive JSON (`application/json`), except that 204 has an empty body. Examples are illustrative records. Path `{id}` is an integer resource ID, and `{role}` is a case-sensitive Role.
 
 ## Wire conventions
 
@@ -45,6 +45,15 @@ All endpoint error lists use ApiError. The timestamp is the current instant, sta
 401 on protected routes covers missing, invalid or expired JWT and missing or disabled principal. 403 means the authenticated caller fails the endpoint access rule. 404 on scoped ticket routes covers both missing and invisible tickets. 409 covers the named uniqueness and deletion conflicts.
 
 DECISION: Use 400 for malformed JSON, incorrect body types, missing required fields, form validation and explicit mock validation failures. The DTO permits 422 Unprocessable Entity but no current handler emits it.
+
+### Integrity and concurrent edits
+
+- JSON bodies and JSON multipart parts require exact scalar types. Fractional or quoted IDs, numeric enums, numbers supplied for text fields, and quoted or numeric booleans return 400. Query parsing is unchanged.
+- User, customer and category list items and detail responses include a nonnegative integer `version`. On PUT include the version originally retrieved. Missing, null or negative versions return 400. A stale version or concurrent write returns 409. Reload and merge before retrying. POST may omit the field. Only the server assigns versions.
+- Passwords supplied for creation or replacement require at least six characters and at most 72 UTF-8 bytes. An omitted or empty password on PUT preserves the existing hash. Invalid replacements return 400 with a password field error.
+- Permission arrays accept strings only. Ignore unknown strings and remove duplicates. An omitted or null array means empty. A non-string item rejects the entire write with 400.
+- Contract scans must decode as PDF or JPG within 10 MiB. PDF limits are 1,000 pages and 64 MiB of decoded page content. JPEGs allow up to 25 million pixels. Empty or corrupt scans return 400. Oversize uploads return 413. Ticket comments allow up to five files of 10 MiB each.
+- Ticket customer and assignee references are checked after applying caller overrides. A submitted but ignored reference must still have the documented JSON type.
 
 ### Request schemas
 
@@ -524,6 +533,7 @@ Without users.view exclude CUSTOMER users even when role is supplied.
   "content": [
     {
       "id": 5,
+      "version": 0,
       "username": "customer",
       "fullName": "Ali Rezaei",
       "role": "CUSTOMER",
@@ -560,6 +570,7 @@ Without users.view exclude CUSTOMER users even when role is supplied.
 ```json
 {
   "id": 5,
+  "version": 0,
   "username": "customer",
   "fullName": "Ali Rezaei",
   "role": "CUSTOMER",
@@ -588,6 +599,7 @@ Without users.view exclude CUSTOMER users even when role is supplied.
 ```json
 {
   "id": 5,
+  "version": 0,
   "username": "customer",
   "fullName": "Ali Rezaei",
   "role": "CUSTOMER",
@@ -609,7 +621,7 @@ Without users.view exclude CUSTOMER users even when role is supplied.
 
 **Access** JWT + `users.edit`.
 **Query** None.  
-**Body** UserRequest (Request schemas).
+**Body** UserRequest with required `version` (Request schemas).
 
 Replace editable fields. Exclude the current record from uniqueness checks.
 
@@ -618,6 +630,7 @@ Replace editable fields. Exclude the current record from uniqueness checks.
 ```json
 {
   "id": 5,
+  "version": 1,
   "username": "customer",
   "fullName": "Ali Rezaei",
   "role": "CUSTOMER",
@@ -630,7 +643,7 @@ Replace editable fields. Exclude the current record from uniqueness checks.
 }
 ```
 
-**ApiError** 401. 403. 400 invalid body. 404 missing resource. 400 CUSTOMER missing valid customerId. 409 duplicate username (field username).
+**ApiError** 409 stale version. 401. 403. 400 invalid body. 404 missing resource. 400 CUSTOMER missing valid customerId. 409 duplicate username (field username).
 
 </details>
 
@@ -665,6 +678,7 @@ Remove associated permission overrides on success.
   "content": [
     {
       "id": 1,
+      "version": 0,
       "name": "Pars Systems",
       "contactName": "Ali Rezaei",
       "phone": "09121234567",
@@ -699,6 +713,7 @@ Remove associated permission overrides on success.
 ```json
 {
   "id": 1,
+  "version": 0,
   "name": "Pars Systems",
   "contactName": "Ali Rezaei",
   "phone": "09121234567",
@@ -725,6 +740,7 @@ Remove associated permission overrides on success.
 ```json
 {
   "id": 1,
+  "version": 0,
   "name": "Pars Systems",
   "contactName": "Ali Rezaei",
   "phone": "09121234567",
@@ -744,7 +760,7 @@ Remove associated permission overrides on success.
 
 **Access** JWT + `customers.edit`.
 **Query** None.  
-**Body** CustomerRequest (Request schemas).
+**Body** CustomerRequest with required `version` (Request schemas).
 
 Replace editable fields. Exclude the current record from uniqueness checks.
 
@@ -753,6 +769,7 @@ Replace editable fields. Exclude the current record from uniqueness checks.
 ```json
 {
   "id": 1,
+  "version": 1,
   "name": "Pars Systems",
   "contactName": "Ali Rezaei",
   "phone": "09121234567",
@@ -763,7 +780,7 @@ Replace editable fields. Exclude the current record from uniqueness checks.
 }
 ```
 
-**ApiError** 401. 403. 400 invalid body. 404 missing resource.
+**ApiError** 409 stale version. 401. 403. 400 invalid body. 404 missing resource.
 
 </details>
 
@@ -949,6 +966,7 @@ Without categories.view force active=true regardless of requested filter.
   "content": [
     {
       "id": 4,
+      "version": 0,
       "name": "Bug report",
       "description": null,
       "active": true
@@ -979,6 +997,7 @@ Without categories.view force active=true regardless of requested filter.
 ```json
 {
   "id": 4,
+  "version": 0,
   "name": "Bug report",
   "description": null,
   "active": true
@@ -1001,6 +1020,7 @@ Without categories.view force active=true regardless of requested filter.
 ```json
 {
   "id": 4,
+  "version": 0,
   "name": "Bug report",
   "description": null,
   "active": true
@@ -1016,7 +1036,7 @@ Without categories.view force active=true regardless of requested filter.
 
 **Access** JWT + `categories.edit`.
 **Query** None.  
-**Body** CategoryRequest (Request schemas).
+**Body** CategoryRequest with required `version` (Request schemas).
 
 Replace editable fields. Exclude the current record from uniqueness checks.
 
@@ -1025,13 +1045,14 @@ Replace editable fields. Exclude the current record from uniqueness checks.
 ```json
 {
   "id": 4,
+  "version": 1,
   "name": "Bug report",
   "description": null,
   "active": true
 }
 ```
 
-**ApiError** 401. 403. 400 invalid body. 404 missing resource.
+**ApiError** 409 stale version. 401. 403. 400 invalid body. 404 missing resource.
 
 </details>
 

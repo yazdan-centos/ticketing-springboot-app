@@ -1,7 +1,7 @@
 package org.mapnaom.ticketingspringbootapp.repository;
 
-import java.io.IOException;
-import java.io.UncheckedIOException;
+import java.util.UUID;
+import org.mapnaom.ticketingspringbootapp.storage.AttachmentStorage;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -18,23 +18,23 @@ import org.springframework.web.multipart.MultipartFile;
 @RequiredArgsConstructor
 public class CommentAttachmentRepository {
     private final JdbcTemplate jdbc;
+    private final AttachmentStorage storage;
 
     public AttachmentDto save(long commentId, String name, MultipartFile file) {
-        try {
-            Long id = jdbc.queryForObject("""
-                    insert into comment_attachments(comment_id, file_name, content)
-                    values (?, ?, ?) returning id
-                    """, Long.class, commentId, name, file.getBytes());
-            return new AttachmentDto(id, name, file.getSize());
-        } catch (IOException ex) {
-            throw new UncheckedIOException(ex);
-        }
+        // Reconciliation takes the exclusive counterpart before listing unreferenced files.
+        jdbc.execute("select pg_advisory_xact_lock_shared(61012001)");
+        UUID key = storage.store(file);
+        Long id = jdbc.queryForObject("""
+                insert into comment_attachments(comment_id, file_name, storage_key, file_size)
+                values (?, ?, ?, ?) returning id
+                """, Long.class, commentId, name, key, file.getSize());
+        return new AttachmentDto(id, name, file.getSize());
     }
 
     public Map<Long, List<AttachmentDto>> list(long ticketId, boolean includeInternal) {
         Map<Long, List<AttachmentDto>> byComment = new HashMap<>();
         jdbc.query("""
-                select a.comment_id, a.id, a.file_name, octet_length(a.content) as size
+                select a.comment_id, a.id, a.file_name, a.file_size as size
                 from comment_attachments a join ticket_comments c on c.id = a.comment_id
                 where c.ticket_id = ? and (not c.internal or ?) order by a.id
                 """, row -> {
@@ -46,9 +46,12 @@ public class CommentAttachmentRepository {
 
     public Optional<AttachmentDownload> download(long ticketId, long attachmentId, boolean includeInternal) {
         return jdbc.query("""
-                select a.file_name, a.content from comment_attachments a join ticket_comments c on c.id = a.comment_id
+                select a.file_name, a.storage_key from comment_attachments a join ticket_comments c on c.id = a.comment_id
                 where c.ticket_id = ? and a.id = ? and (not c.internal or ?)
-                """, (row, index) -> new AttachmentDownload(row.getString("file_name"), row.getBytes("content")),
-                ticketId, attachmentId, includeInternal).stream().findFirst();
+                """, (row, index) -> {
+                    String name = row.getString("file_name");
+                    return storage.load(row.getObject("storage_key", UUID.class))
+                            .map(resource -> new AttachmentDownload(name, resource));
+                }, ticketId, attachmentId, includeInternal).stream().findFirst().flatMap(result -> result);
     }
 }

@@ -5,6 +5,7 @@ import java.util.List;
 import jakarta.validation.Valid;
 import java.util.Map;
 import java.nio.charset.StandardCharsets;
+import org.springframework.core.io.FileSystemResource;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -96,7 +97,7 @@ public class TicketController {
 
     @GetMapping("/{id}/attachments/{attachmentId}/download")
     @PreAuthorize("hasAuthority('tickets.view')")
-    public ResponseEntity<byte[]> download(@AuthenticationPrincipal AuthUser caller, @PathVariable long id,
+    public ResponseEntity<FileSystemResource> download(@AuthenticationPrincipal AuthUser caller, @PathVariable long id,
                                            @PathVariable long attachmentId) {
         AttachmentDownload file = service.download(caller, id, attachmentId);
         return ResponseEntity.ok().contentType(MediaType.APPLICATION_OCTET_STREAM)

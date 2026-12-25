@@ -8,9 +8,21 @@ import java.util.List;
 import org.mapnaom.ticketingspringbootapp.enums.Role;
 
 public interface UserRepository extends JpaRepository<User, Long> {
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("select u from User u where u.id = :id")
+    Optional<User> lockById(long id);
+
     List<User> findByRoleOrderByFullNameAscIdAsc(Role role);
 
-    java.util.Optional<User> findByUsernameIgnoreCase(String username);
+    interface Credentials {
+        long getId();
+        long getVersion();
+        String getUsername();
+        String getPassword();
+        boolean isActive();
+    }
+
+    Optional<Credentials> findByUsernameIgnoreCase(String username);
     @Query("select u.id from User u where lower(u.username) = lower(:username)")
     Optional<Long> idByUsername(String username);
 

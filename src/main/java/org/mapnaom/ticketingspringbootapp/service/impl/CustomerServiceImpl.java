@@ -47,7 +47,9 @@ public class CustomerServiceImpl implements CustomerService {
 
     @Override
     public CustomerDto update(AuthUser caller, long id, CustomerRequest request) {
-        return save(ServiceSupport.get(repository, id), request);
+        var row = ServiceSupport.get(repository, id);
+        ServiceSupport.requireVersion(request.version(), row.getVersion());
+        return save(row, request);
     }
 
     private CustomerDto save(Customer row, CustomerRequest request) {

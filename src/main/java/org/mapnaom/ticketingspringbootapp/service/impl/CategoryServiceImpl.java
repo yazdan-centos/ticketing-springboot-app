@@ -45,7 +45,9 @@ public class CategoryServiceImpl implements CategoryService {
 
     @Override
     public CategoryDto update(AuthUser caller, long id, CategoryRequest request) {
-        return save(ServiceSupport.get(repository, id), request);
+        var row = ServiceSupport.get(repository, id);
+        ServiceSupport.requireVersion(request.version(), row.getVersion());
+        return save(row, request);
     }
 
     private CategoryDto save(Category row, CategoryRequest request) {

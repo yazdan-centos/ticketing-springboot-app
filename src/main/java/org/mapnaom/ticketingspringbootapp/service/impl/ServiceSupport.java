@@ -7,6 +7,13 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
 public final class ServiceSupport {
+    static void requireVersion(Long supplied, long current) {
+        if (supplied == null || supplied < 0) {
+            throw new org.mapnaom.ticketingspringbootapp.service.InvalidFieldException("version", "نسخه رکورد الزامی است.");
+        }
+        if (supplied != current) throw new org.springframework.dao.OptimisticLockingFailureException("Stale edit");
+    }
+
     private ServiceSupport() {}
 
     static boolean has(AuthUser caller, PermissionKey key) {

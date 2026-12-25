@@ -11,5 +11,6 @@ public record CustomerRequest(
     @JsonProperty(required = true) @NotBlank String phone,
     @JsonProperty(required = true) @NotBlank @Email @Size(max = 100) String email,
     @JsonProperty(required = true) @Size(max = 300) String address,
-    @JsonProperty(required = true) boolean active
+    @JsonProperty(required = true) boolean active,
+    Long version
 ) {}

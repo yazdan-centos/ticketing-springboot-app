@@ -10,7 +10,6 @@ import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.ProviderManager;
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
-import org.springframework.security.core.userdetails.User;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.oauth2.server.resource.authentication.BearerTokenAuthenticationToken;
 import org.springframework.web.cors.*;
@@ -63,8 +62,7 @@ public class ApiSecurity {
         var provider = new DaoAuthenticationProvider(username -> {
             var account = users.findByUsernameIgnoreCase(username)
                     .orElseThrow(() -> new UsernameNotFoundException("Unknown username"));
-            return User.withUsername(account.getUsername()).password(account.getPassword())
-                    .roles(account.getRole().name()).disabled(!account.isActive()).build();
+            return new LoginPrincipal(account);
         });
         provider.setPasswordEncoder(passwords);
         return provider;

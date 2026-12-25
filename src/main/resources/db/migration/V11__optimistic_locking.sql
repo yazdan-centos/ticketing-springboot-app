@@ -1,0 +1,3 @@
+ALTER TABLE users ADD COLUMN version bigint NOT NULL DEFAULT 0;
+ALTER TABLE customers ADD COLUMN version bigint NOT NULL DEFAULT 0;
+ALTER TABLE categories ADD COLUMN version bigint NOT NULL DEFAULT 0;

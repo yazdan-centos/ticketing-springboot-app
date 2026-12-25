@@ -10,7 +10,7 @@ import java.util.Locale;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.mapnaom.ticketingspringbootapp.entity.Contract;
-import org.springframework.beans.factory.annotation.Value;
+import org.mapnaom.ticketingspringbootapp.config.StoragePaths;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
@@ -25,8 +25,8 @@ class ContractScanStorage {
     private static final int LIMIT = 10 * 1024 * 1024;
     private final Path directory;
 
-    ContractScanStorage(@Value("${app.contract-scan-dir}") String directory) {
-        this.directory = Path.of(directory).toAbsolutePath().normalize();
+    ContractScanStorage(StoragePaths paths) {
+        this.directory = paths.scans();
     }
 
     FileSystemResource load(String filename) {
@@ -41,7 +41,10 @@ class ContractScanStorage {
     }
 
     String store(Contract contract, MultipartFile scan) {
-        if (scan.isEmpty() || scan.getSize() > LIMIT) {
+        if (scan.getSize() > LIMIT) {
+            throw new ResponseStatusException(HttpStatus.CONTENT_TOO_LARGE, "حجم فایل بیشتر از حد مجاز است.");
+        }
+        if (scan.isEmpty()) {
             throw ServiceSupport.invalid("اسکن نباید خالی یا بیشتر از ۱۰ مگابایت باشد.");
         }
         try {
@@ -81,11 +84,51 @@ class ContractScanStorage {
         if (name.endsWith(".pdf") && (unspecified || "application/pdf".equalsIgnoreCase(mime))
                 && bytes.length >= 10 && new String(bytes, 0, 5, StandardCharsets.US_ASCII).equals("%PDF-")
                 && new String(bytes, Math.max(0, bytes.length - 1024), Math.min(1024, bytes.length),
-                        StandardCharsets.US_ASCII).contains("%%EOF")) return ".pdf";
+                        StandardCharsets.US_ASCII).contains("%%EOF") && validPdf(bytes)) return ".pdf";
         if (name.endsWith(".jpg") && (unspecified || "image/jpeg".equalsIgnoreCase(mime))
                 && bytes.length >= 5 && bytes[0] == -1 && bytes[1] == (byte) 0xd8 && bytes[2] == -1
-                && bytes[bytes.length - 2] == -1 && bytes[bytes.length - 1] == (byte) 0xd9) return ".jpg";
+                && bytes[bytes.length - 2] == -1 && bytes[bytes.length - 1] == (byte) 0xd9 && validJpeg(bytes)) return ".jpg";
         throw ServiceSupport.invalid("اسکن قرارداد باید فایل PDF یا JPG معتبر باشد.");
+    }
+
+    private boolean validPdf(byte[] bytes) {
+        try (var source = new org.apache.pdfbox.io.RandomAccessReadBuffer(bytes)) {
+            var parser = new org.apache.pdfbox.pdfparser.PDFParser(source);
+            try (var document = parser.parse(false)) {
+                int count = document.getNumberOfPages();
+                if (count < 1 || count > 1000) return false;
+                int visited = 0;
+                long remaining = 64L * 1024 * 1024;
+                byte[] buffer = new byte[8192];
+                for (var page : document.getPages()) {
+                    if (++visited > count) return false;
+                    try (var contents = page.getContents()) {
+                        int n;
+                        while ((n = contents.read(buffer)) != -1) {
+                            if ((remaining -= n) < 0) return false;
+                        }
+                    }
+                }
+                return visited == count;
+            }
+        } catch (IOException | RuntimeException invalid) {
+            return false;
+        }
+    }
+
+    private boolean validJpeg(byte[] bytes) {
+        var reader = javax.imageio.ImageIO.getImageReadersByFormatName("JPEG").next();
+        try (var input = new javax.imageio.stream.MemoryCacheImageInputStream(new java.io.ByteArrayInputStream(bytes))) {
+            reader.setInput(input, true, true);
+            reader.addIIOReadWarningListener((source, warning) -> {
+                throw new IllegalArgumentException("Damaged JPEG");
+            });
+            return (long) reader.getWidth(0) * reader.getHeight(0) <= 25_000_000 && reader.read(0) != null;
+        } catch (IOException | RuntimeException invalid) {
+            return false;
+        } finally {
+            reader.dispose();
+        }
     }
 
     private void remove(Path file) {

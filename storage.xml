@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Use an absolute path for a service, for example D:/ticketing-data or /srv/ticketing. -->
+<storage>
+    <root>./uploads</root>
+</storage>

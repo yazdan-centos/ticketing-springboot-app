@@ -27,6 +27,7 @@ import org.mapnaom.ticketingspringbootapp.repository.UserRepository;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Profile;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
@@ -173,6 +174,14 @@ public class DatabaseInitiator implements CommandLineRunner {
                 alborz, "09121110007", true, "customer3@ticketing.example.com", accountCreated));
     }
 
+    private static boolean belongsTo(Customer actual, Customer expected) {
+        return actual == expected || actual != null && actual.getId() != null && actual.getId().equals(expected.getId());
+    }
+
+    private static boolean sampleCustomer(User user, Customer expected) {
+        return user.getRole() == Role.CUSTOMER && belongsTo(user.getCustomer(), expected);
+    }
+
     private void seedTickets(List<Customer> clients) {
         var pars = lookup(clients, Customer::getName, "شرکت فناوران پارس");
         var bank = lookup(clients, Customer::getName, "بانک آینده‌سازان");
@@ -203,6 +212,14 @@ public class DatabaseInitiator implements CommandLineRunner {
                 || portal == null || roundTheClock == null || manager == null || expert == null
                 || expert2 == null || customer == null || customer2 == null || customer3 == null) {
             log.warn("Skipping sample tickets because required sample records are missing or ambiguous");
+            return;
+        }
+        if (!belongsTo(parsSupport.getCustomer(), pars) || !belongsTo(roundTheClock.getCustomer(), pars)
+                || !belongsTo(bankSupport.getCustomer(), bank) || !belongsTo(portal.getCustomer(), alborz)
+                || !sampleCustomer(customer, pars) || !sampleCustomer(customer2, bank) || !sampleCustomer(customer3, alborz)
+                || List.of(manager, expert, expert2).stream().anyMatch(u -> u.getRole() == Role.CUSTOMER
+                        || u.getCustomer() != null || !u.isActive())) {
+            log.warn("Skipping sample tickets because contract ownership or sample user eligibility has changed");
             return;
         }
         restartIdentity("tickets");
