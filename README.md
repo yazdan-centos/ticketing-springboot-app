@@ -1,5 +1,9 @@
 # Ticketing API
 
+## Deploy on AlmaLinux 10
+
+Use the [standalone deployment script](deploy-almalinux10.sh) for the Spring Boot API and React client on a fresh, dedicated server. See the [installation and upgrade guide](docs/deployment.md) for private GitHub access, HTTPS, the initial administrator and backups.
+
 ## Local configuration
 
 Set `SPRING_PROFILES_ACTIVE=dev` and edit `src/main/resources/application-dev.properties` to enable or disable each group of sample records. Restart the application to apply changes. Each group only fills an empty table and skips missing or ambiguous dependencies. Disabling a group preserves existing rows. Set `TICKETING_SEED_ENABLED=false` to skip all groups. The initializer stays disabled when `dev` is absent or `prod` is active.
