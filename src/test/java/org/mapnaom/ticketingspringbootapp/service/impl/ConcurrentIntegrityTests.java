@@ -99,6 +99,27 @@ class ConcurrentIntegrityTests {
         assertEquals(0, db.queryForObject("SELECT count(*) FROM pending_attachment_deletions WHERE storage_key=?", Integer.class, key));
     }
 
+    @Test
+    void createsTicketAndFilesTogether() throws Exception {
+        var category = categories.create(null, new CategoryRequest(tag, null, true, null));
+        var customer = customers.create(null, client("client", null));
+        var staff = users.create(null, account("staff", "staff", "original", null));
+        var caller = new AuthUser(staff.id(), tag, tag, Role.EXPERT, null, List.of());
+        var request = new TicketRequest(tag, tag, TicketPriority.LOW, category.id(), customer.id(), null, null);
+        var file = new org.springframework.mock.web.MockMultipartFile("files", "test.bin", null, new byte[]{1, 2});
+        var invalid = new org.springframework.mock.web.MockMultipartFile("files", "../", null, new byte[0]);
+
+        assertThrows(ResponseStatusException.class, () -> tickets.create(caller, request, List.of(file, invalid)));
+        assertEquals(0, db.queryForObject("SELECT count(*) FROM tickets WHERE title=?", Integer.class, tag));
+
+        var created = tickets.create(caller, request, List.of(file));
+        assertEquals(1, created.comments().size());
+        assertFalse(created.comments().get(0).internal());
+        assertEquals("test.bin", created.comments().get(0).attachments().get(0).fileName());
+        tickets.delete(caller, created.id());
+        maintenance.drain();
+    }
+
     private void race(Runnable first, Runnable second) throws Exception {
         var gate = new CyclicBarrier(2);
         var results = List.of(first, second).stream().map(action -> pool.submit(() -> {

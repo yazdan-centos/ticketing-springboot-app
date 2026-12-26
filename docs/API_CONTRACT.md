@@ -319,7 +319,7 @@ Return visible ticket detail with filtered comments.
 
 **Access** JWT + `tickets.create`.  
 **Query** None.  
-**Body** TicketRequest (Request schemas).
+**Body** TicketRequest (Request schemas) as JSON, or multipart form data with a JSON part named `ticket` containing the TicketRequest and one to five file parts named `files` (each up to 10 MiB). The ticket and files are committed together. The files are returned as attachments of an automatically created public comment.
 
 Use caller.customerId when non-null. Without `tickets.assign` force assigneeId to null. Set createdById to caller. Start OPEN if unassigned, otherwise IN_PROGRESS.
 
@@ -1348,3 +1348,27 @@ Returns active and inactive options with string values `true` and `false`.
 Downloads a file as an attachment. The caller must be able to view the ticket and its comment. Internal attachments require internal-note permission.
 
 </details>
+
+## Real-time ticket reply notifications
+
+The server also exposes a Spring STOMP-over-WebSocket endpoint at `/api/ws`. The HTTP handshake is permitted without a bearer token so browser clients can send credentials in the STOMP `CONNECT` frame; the token is never placed in a URL.
+
+- Send the existing JWT in the STOMP `CONNECT` frame header `Authorization: Bearer <token>`. The server validates it with the same signing key, expiration check and active-user resolution used by HTTP requests.
+- Only authenticated `CUSTOMER` sessions may subscribe, and only to `/user/queue/ticket-replies`. Any other destination (including `/user/{otherId}/...`) is rejected. Client `SEND` frames are rejected.
+- When a `staff` (ADMIN, MANAGER, EXPERT) caller successfully commits a public reply on a ticket, the server sends the payload to active CUSTOMER users belonging to the ticket's customer organisation using the private user destination `/queue/ticket-replies`. Internal notes, customer replies, rolled-back transactions and tickets owned by another customer do not produce notifications.
+- The server publishes the event transactionally after commit. Message delivery failures are isolated from the HTTP comment response, and notifications are not persisted.
+- Allowed WebSocket origins reuse `ticketing.cors.allowed-origins`.
+
+Payload:
+
+```json
+{
+  "eventId": "b0f6c5f2-4f24-4a0e-9a9b-3f7f6f2e4e2a",
+  "ticketId": 1,
+  "ticketCode": "TKT-1001",
+  "ticketTitle": "Login panel error",
+  "occurredAt": "2026-12-25T10:00:00.000Z"
+}
+```
+
+The payload intentionally excludes comment bodies, internal notes, author details and customer information. The client refreshes the affected ticket detail through the existing authenticated REST endpoint rather than trusting data from the event.

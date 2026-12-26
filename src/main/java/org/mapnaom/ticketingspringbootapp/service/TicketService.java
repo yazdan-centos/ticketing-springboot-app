@@ -20,6 +20,8 @@ public interface TicketService {
 
     TicketDetail create(AuthUser caller, TicketRequest request);
 
+    TicketDetail create(AuthUser caller, TicketRequest request, List<MultipartFile> files);
+
     TicketDetail update(AuthUser caller, long id, TicketRequest request);
 
     void delete(AuthUser caller, long id);

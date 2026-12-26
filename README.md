@@ -15,6 +15,11 @@ $env:TICKETING_JWT_SECRET = node -p "require('crypto').randomBytes(32).toString(
 
 Set `VITE_USE_MOCK=false` and `VITE_API_BASE_URL=http://localhost:8089/api` in the React client. The default allowed frontend origin is `http://localhost:5173`. Override it with `TICKETING_FRONTEND_ORIGIN`.
 
+
+## Real-time ticket reply notifications
+
+The backend includes Spring WebSocket/STOMP support (`spring-boot-starter-websocket`) at `/api/ws`. Existing JWT authentication is performed on STOMP `CONNECT` frames via the `Authorization: Bearer <token>` header; customers may subscribe only to `/user/queue/ticket-replies`. Notifications are emitted after commit for public staff replies and delivered through the private user destination, with no persistence. WebSocket origins reuse `ticketing.cors.allowed-origins`, and the Nginx template must forward the `Upgrade` and `Connection` headers for `/api/`.
+
 ## Server file storage
 
 Put [storage.xml](storage.xml) in the server process's working directory, or set `TICKETING_STORAGE_CONFIG` to the XML file's absolute path. Edit the file and restart the service to apply changes without rebuilding the JAR.

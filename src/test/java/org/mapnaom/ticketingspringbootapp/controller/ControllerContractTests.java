@@ -2,11 +2,14 @@ package org.mapnaom.ticketingspringbootapp.controller;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
+import org.mapnaom.ticketingspringbootapp.dto.ticket.TicketRequest;
 import org.mapnaom.ticketingspringbootapp.service.*;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.web.method.annotation.AuthenticationPrincipalArgumentResolver;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -20,9 +23,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class ControllerContractTests {
     private final ContractService contracts = mock(ContractService.class);
     private final CategoryService categories = mock(CategoryService.class);
+    private final TicketService tickets = mock(TicketService.class);
     private final MockMvc api = MockMvcBuilders.standaloneSetup(
                     new OptionsController(), new AuthController(mock(AuthService.class)), new DashboardController(mock(DashboardService.class)),
-                    new TicketController(mock(TicketService.class)), new CategoryController(categories),
+                    new TicketController(tickets), new CategoryController(categories),
                     new UserController(mock(UserService.class)), new CustomerController(mock(CustomerService.class)),
                     new ContractController(contracts), new PermissionController(mock(PermissionService.class)))
             .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
@@ -68,6 +72,39 @@ class ControllerContractTests {
                 mapping.getMethodsCondition().getMethods().forEach(method ->
                         mapping.getPatternValues().forEach(path -> actual.add(method + " " + path))));
         assertEquals(expected, actual);
+    }
+
+    private static final String TICKET = """
+            {"title":"t","description":"d","priority":"LOW","categoryId":4,"customerId":1,"contractId":null,"assigneeId":null}""";
+
+    @Test
+    void createsTicketFromJson() throws Exception {
+        api.perform(post("/api/tickets").contentType("application/json").content(TICKET))
+                .andExpect(status().isCreated());
+        verify(tickets).create(isNull(), any(TicketRequest.class));
+        verifyNoMoreInteractions(tickets);
+    }
+
+    @Test
+    void createsTicketFromMultipartWithFiles() throws Exception {
+        var first = new MockMultipartFile("files", "a.pdf", "application/pdf", new byte[]{1});
+        var second = new MockMultipartFile("files", "b.png", "image/png", new byte[]{2});
+        api.perform(multipart("/api/tickets")
+                        .file(new MockMultipartFile("ticket", "blob", "application/json", TICKET.getBytes()))
+                        .file(first).file(second))
+                .andExpect(status().isCreated());
+        verify(tickets).create(isNull(), argThat(request -> request.title().equals("t") && request.categoryId() == 4),
+                eq(List.of(first, second)));
+    }
+
+    @Test
+    void rejectsInvalidMultipartTicketBeforeCallingService() throws Exception {
+        api.perform(multipart("/api/tickets")
+                        .file(new MockMultipartFile("ticket", "blob", "application/json",
+                                TICKET.replace("\"t\"", "\" \"").getBytes()))
+                        .file(new MockMultipartFile("files", "a.pdf", "application/pdf", new byte[]{1})))
+                .andExpect(status().isBadRequest());
+        verifyNoInteractions(tickets);
     }
 
     @Test

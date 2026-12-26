@@ -14,6 +14,9 @@ import org.mapnaom.ticketingspringbootapp.enums.*;
 import org.mapnaom.ticketingspringbootapp.entity.*;
 import org.mapnaom.ticketingspringbootapp.repository.*;
 import org.mapnaom.ticketingspringbootapp.mapper.*;
+import org.mapnaom.ticketingspringbootapp.dto.notification.TicketReplyNotification;
+import org.mapnaom.ticketingspringbootapp.notification.TicketReplyCreatedEvent;
+import org.springframework.context.ApplicationEventPublisher;
 import java.time.*;
 import java.util.*;
 import org.springframework.web.server.ResponseStatusException;
@@ -32,6 +35,7 @@ public class TicketServiceImpl implements TicketService {
     private final CustomerRepository customers;
     private final ContractRepository contracts;
     private final CategoryRepository categories;
+    private final ApplicationEventPublisher events;
 
     static boolean visible(AuthUser caller, Ticket ticket) {
         return ServiceSupport.has(caller, PermissionKey.TICKETS_VIEW_ALL)
@@ -123,6 +127,16 @@ public class TicketServiceImpl implements TicketService {
     }
 
     @Override
+    public TicketDetail create(AuthUser caller, TicketRequest request, List<MultipartFile> files) {
+        TicketDetail created = create(caller, request);
+        if (files.isEmpty()) return created;
+        // Attachments belong to comments, so the files are stored on an opening public comment.
+        saveComment(caller, created.id(), new CommentRequest("فایل‌های پیوست تیکت", false), files, false);
+        tickets.flush();
+        return get(caller, created.id());
+    }
+
+    @Override
     public TicketDetail update(AuthUser caller, long id, TicketRequest request) {
         Ticket ticket = load(caller, id, true);
         edit(caller, ticket, request);
@@ -169,6 +183,11 @@ public class TicketServiceImpl implements TicketService {
 
     @Override
     public TicketCommentDto addComment(AuthUser caller, long id, CommentRequest request, List<MultipartFile> files) {
+        return saveComment(caller, id, request, files, true);
+    }
+
+    private TicketCommentDto saveComment(AuthUser caller, long id, CommentRequest request,
+                                         List<MultipartFile> files, boolean notifyCustomer) {
         Ticket ticket = load(caller, id, true);
         if (request.internal() && !ServiceSupport.has(caller, PermissionKey.TICKETS_INTERNAL_NOTES)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "شما مجاز به انجام این عملیات نیستید.");
@@ -195,7 +214,23 @@ public class TicketServiceImpl implements TicketService {
             }
             saved.add(attachments.save(comment.getId(), name, file));
         }
+        if (notifyCustomer && !request.internal() && caller.role() != Role.CUSTOMER) {
+            publishCustomerNotification(ticket, comment);
+        }
         return commentMapper.toDto(comment, saved);
+    }
+
+    private void publishCustomerNotification(Ticket ticket, TicketComment comment) {
+        List<Long> recipients = users.findActiveIdsByRoleAndCustomerId(Role.CUSTOMER, ticket.getCustomer().getId());
+        if (recipients.isEmpty()) return;
+        Instant occurredAt = comment.getCreatedAt() == null ? Instant.now() : comment.getCreatedAt();
+        var notification = new TicketReplyNotification(
+                UUID.randomUUID().toString(),
+                ticket.getId(),
+                ticket.getCode(),
+                ticket.getTitle(),
+                occurredAt);
+        events.publishEvent(new TicketReplyCreatedEvent(recipients, notification));
     }
 
     @Override

@@ -1,9 +1,5 @@
 package org.mapnaom.ticketingspringbootapp.config;
 
-import io.jsonwebtoken.Jwts;
-import io.jsonwebtoken.JwtException;
-import io.jsonwebtoken.JwtParser;
-import java.util.ArrayList;
 import java.util.List;
 import org.mapnaom.ticketingspringbootapp.repository.UserRepository;
 import org.springframework.security.authentication.AuthenticationManager;
@@ -20,15 +16,11 @@ import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.*;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
-import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.security.oauth2.server.resource.InvalidBearerTokenException;
 import org.springframework.security.web.SecurityFilterChain;
-import org.mapnaom.ticketingspringbootapp.service.AuthService;
 import org.mapnaom.ticketingspringbootapp.dto.common.ApiError;
 import java.time.Instant;
 import org.springframework.http.HttpStatus;
@@ -85,37 +77,17 @@ public class ApiSecurity {
     }
 
     @Bean
-    SecurityFilterChain apiFilterChain(HttpSecurity http, AuthService auth, ObjectMapper json,
-                                      CorsConfigurationSource corsConfigurationSource, SecretKey key) throws Exception {
-        JwtParser parser = Jwts
-                .parser()
-                .verifyWith(key)
-                .sig()
-                .clear()
-                .add(Jwts.SIG.HS256)
-                .and().build();
-        AuthenticationManager bearerManager = authentication -> {
-            String token = ((BearerTokenAuthenticationToken) authentication).getToken();
-            long id;
-            try {
-                var claims = parser.parseSignedClaims(token).getPayload();
-                if (claims.getExpiration() == null) throw new InvalidBearerTokenException("Missing expiration");
-                id = Long.parseLong(claims.getSubject());
-            } catch (JwtException | IllegalArgumentException ex) {
-                throw new InvalidBearerTokenException("Invalid access token", ex);
-            }
-            var caller = auth.resolvePrincipal(id);
-            var authorities = new ArrayList<SimpleGrantedAuthority>();
-            authorities.add(new SimpleGrantedAuthority("ROLE_" + caller.role().name()));
-            caller.permissions().forEach(permission -> authorities.add(new SimpleGrantedAuthority(permission.authority())));
-            return UsernamePasswordAuthenticationToken.authenticated(caller, null, authorities);
-        };
+    SecurityFilterChain apiFilterChain(HttpSecurity http, JwtAuthenticator authenticator, ObjectMapper json,
+                                      CorsConfigurationSource corsConfigurationSource) throws Exception {
+        AuthenticationManager bearerManager = authentication -> authenticator.authenticateBearer(
+                ((BearerTokenAuthenticationToken) authentication).getToken());
         return http.securityMatcher("/api/**")
                 .cors(cors -> cors.configurationSource(corsConfigurationSource))
                 .csrf(AbstractHttpConfigurer::disable)
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(routes -> routes
                         .requestMatchers(POST, "/api/auth/login").permitAll()
+                        .requestMatchers(GET, "/api/ws").permitAll()
                         .requestMatchers(GET, "/api/dashboard/stats").hasAuthority("dashboard.view")
                         .requestMatchers(GET, "/api/dashboard/expert-workloads").hasAnyRole("MANAGER", "ADMIN")
                         .requestMatchers(GET, "/api/permissions/**").hasAuthority("permissions.view")

@@ -30,4 +30,7 @@ public interface UserRepository extends JpaRepository<User, Long> {
     Optional<Long> idByEmail(String email);
 
     boolean existsByCustomerId(long id);
+
+    @Query("select u.id from User u where u.role = :role and u.customer.id = :customerId and u.active = true order by u.id")
+    List<Long> findActiveIdsByRoleAndCustomerId(Role role, long customerId);
 }

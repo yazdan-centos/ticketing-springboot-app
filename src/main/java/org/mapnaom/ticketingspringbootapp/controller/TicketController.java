@@ -48,11 +48,19 @@ public class TicketController {
         return service.get(caller, id);
     }
 
-    @PostMapping
+    @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
     @PreAuthorize("hasAuthority('tickets.create')")
     @ResponseStatus(HttpStatus.CREATED)
     public TicketDetail create(@AuthenticationPrincipal AuthUser caller, @Valid @RequestBody TicketRequest request) {
         return service.create(caller, request);
+    }
+
+    @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("hasAuthority('tickets.create')")
+    @ResponseStatus(HttpStatus.CREATED)
+    public TicketDetail createWithFiles(@AuthenticationPrincipal AuthUser caller,
+            @Valid @RequestPart("ticket") TicketRequest request, @RequestPart("files") List<MultipartFile> files) {
+        return service.create(caller, request, files);
     }
 
     @PutMapping("/{id}")
