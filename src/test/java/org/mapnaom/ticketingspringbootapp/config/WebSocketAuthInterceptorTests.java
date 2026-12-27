@@ -12,6 +12,8 @@ import static org.mockito.Mockito.when;
 import java.util.List;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mapnaom.ticketingspringbootapp.dto.auth.AuthUser;
 import org.mapnaom.ticketingspringbootapp.enums.Role;
 import org.mapnaom.ticketingspringbootapp.notification.NotificationChannel;
@@ -74,23 +76,22 @@ class WebSocketAuthInterceptorTests {
         assertFalse(error.getMessage().contains("secret-token"));
     }
 
-    @Test
-    void customerCannotSubscribeToAnotherUsersPrivateDestination() {
-        connect("customer-session", 7L, Role.CUSTOMER);
-        var otherUser = frame(StompCommand.SUBSCRIBE, "customer-session",
-                accessor -> accessor.setDestination("/user/99/queue/ticket-replies"));
-        assertThrows(MessagingException.class, () -> interceptor.preSend(otherUser, null));
-        var otherQueue = frame(StompCommand.SUBSCRIBE, "customer-session",
-                accessor -> accessor.setDestination("/user/queue/anything-else"));
-        assertThrows(MessagingException.class, () -> interceptor.preSend(otherQueue, null));
-    }
-
-    @Test
-    void staffCannotSubscribeToCustomerNotificationQueue() {
-        connect("staff-session", 2L, Role.EXPERT);
-        var subscribe = frame(StompCommand.SUBSCRIBE, "staff-session",
+    @ParameterizedTest
+    @EnumSource(Role.class)
+    void authenticatedRolesCanOnlySubscribeToTheirOwnReplyQueue(Role role) {
+        connect("session", 2L, role);
+        var subscribe = frame(StompCommand.SUBSCRIBE, "session",
                 accessor -> accessor.setDestination(NotificationChannel.TICKET_REPLIES_SUBSCRIPTION));
-        assertThrows(MessagingException.class, () -> interceptor.preSend(subscribe, null));
+        assertSame(subscribe, interceptor.preSend(subscribe, null));
+
+        for (String destination : List.of("/user/99/queue/ticket-replies", "/user/queue/anything-else",
+                "/queue/ticket-replies", "/topic/ticket-replies")) {
+            var other = frame(StompCommand.SUBSCRIBE, "session", accessor -> accessor.setDestination(destination));
+            assertThrows(MessagingException.class, () -> interceptor.preSend(other, null));
+        }
+        var send = frame(StompCommand.SEND, "session",
+                accessor -> accessor.setDestination(NotificationChannel.TICKET_REPLIES_SUBSCRIPTION));
+        assertThrows(MessagingException.class, () -> interceptor.preSend(send, null));
     }
 
     @Test

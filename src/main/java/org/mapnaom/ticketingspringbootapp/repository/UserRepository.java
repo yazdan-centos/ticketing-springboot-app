@@ -14,6 +14,8 @@ public interface UserRepository extends JpaRepository<User, Long> {
 
     List<User> findByRoleOrderByFullNameAscIdAsc(Role role);
 
+    List<User> findByActiveTrueAndRoleIn(List<Role> roles);
+
     interface Credentials {
         long getId();
         long getVersion();

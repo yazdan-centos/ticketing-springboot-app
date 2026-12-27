@@ -36,6 +36,7 @@ public class TicketServiceImpl implements TicketService {
     private final ContractRepository contracts;
     private final CategoryRepository categories;
     private final ApplicationEventPublisher events;
+    private final TicketReplyRecipients replyRecipients;
 
     static boolean visible(AuthUser caller, Ticket ticket) {
         return ServiceSupport.has(caller, PermissionKey.TICKETS_VIEW_ALL)
@@ -187,7 +188,7 @@ public class TicketServiceImpl implements TicketService {
     }
 
     private TicketCommentDto saveComment(AuthUser caller, long id, CommentRequest request,
-                                         List<MultipartFile> files, boolean notifyCustomer) {
+                                         List<MultipartFile> files, boolean notifyRecipients) {
         Ticket ticket = load(caller, id, true);
         if (request.internal() && !ServiceSupport.has(caller, PermissionKey.TICKETS_INTERNAL_NOTES)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "شما مجاز به انجام این عملیات نیستید.");
@@ -214,14 +215,14 @@ public class TicketServiceImpl implements TicketService {
             }
             saved.add(attachments.save(comment.getId(), name, file));
         }
-        if (notifyCustomer && !request.internal() && caller.role() != Role.CUSTOMER) {
-            publishCustomerNotification(ticket, comment);
+        if (notifyRecipients && !request.internal()) {
+            publishReplyNotification(ticket, comment, caller);
         }
         return commentMapper.toDto(comment, saved);
     }
 
-    private void publishCustomerNotification(Ticket ticket, TicketComment comment) {
-        List<Long> recipients = users.findActiveIdsByRoleAndCustomerId(Role.CUSTOMER, ticket.getCustomer().getId());
+    private void publishReplyNotification(Ticket ticket, TicketComment comment, AuthUser caller) {
+        List<Long> recipients = replyRecipients.resolve(ticket, caller);
         if (recipients.isEmpty()) return;
         Instant occurredAt = comment.getCreatedAt() == null ? Instant.now() : comment.getCreatedAt();
         var notification = new TicketReplyNotification(
@@ -229,7 +230,10 @@ public class TicketServiceImpl implements TicketService {
                 ticket.getId(),
                 ticket.getCode(),
                 ticket.getTitle(),
-                occurredAt);
+                occurredAt,
+                caller.role(),
+                ticket.getAssignee() == null ? null : ticket.getAssignee().getId(),
+                ticket.getPriority());
         events.publishEvent(new TicketReplyCreatedEvent(recipients, notification));
     }
 

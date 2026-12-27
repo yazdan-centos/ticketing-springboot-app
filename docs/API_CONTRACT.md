@@ -1354,12 +1354,14 @@ Downloads a file as an attachment. The caller must be able to view the ticket an
 The server also exposes a Spring STOMP-over-WebSocket endpoint at `/api/ws`. The HTTP handshake is permitted without a bearer token so browser clients can send credentials in the STOMP `CONNECT` frame; the token is never placed in a URL.
 
 - Send the existing JWT in the STOMP `CONNECT` frame header `Authorization: Bearer <token>`. The server validates it with the same signing key, expiration check and active-user resolution used by HTTP requests.
-- Only authenticated `CUSTOMER` sessions may subscribe, and only to `/user/queue/ticket-replies`. Any other destination (including `/user/{otherId}/...`) is rejected. Client `SEND` frames are rejected.
-- When a `staff` (ADMIN, MANAGER, EXPERT) caller successfully commits a public reply on a ticket, the server sends the payload to active CUSTOMER users belonging to the ticket's customer organisation using the private user destination `/queue/ticket-replies`. Internal notes, customer replies, rolled-back transactions and tickets owned by another customer do not produce notifications.
-- The server publishes the event transactionally after commit. Message delivery failures are isolated from the HTTP comment response, and notifications are not persisted.
+- Every authenticated role may subscribe only to `/user/queue/ticket-replies`. The server rejects unauthenticated subscriptions, any other destination (including `/user/{otherId}/...`) and all client `SEND` frames.
+- A public reply from an `ADMIN`, `MANAGER` or `EXPERT` goes only to active `CUSTOMER` users in the ticket's customer organisation.
+- A public `CUSTOMER` reply goes to the assigned active `EXPERT`, if any. Active `MANAGER` and `ADMIN` users also receive it when the ticket is unassigned or its priority is `HIGH` or `URGENT`. A `LOW` or `MEDIUM` ticket assigned to a manager or admin produces no staff notification.
+- Staff need effective `tickets.view` and visibility through `tickets.viewAll`, ticket creation, assignment or membership in the ticket's customer organisation. Role defaults and individual grants and revocations apply.
+- Delivery happens after commit, once per recipient ID, excluding the author. Internal notes, rolled-back replies and opening attachment comments from multipart ticket creation produce no notifications. A delivery failure leaves the HTTP response and other recipients unaffected. Notifications are never persisted.
 - Allowed WebSocket origins reuse `ticketing.cors.allowed-origins`.
 
-Payload:
+Example of a public reply on an unassigned ticket
 
 ```json
 {
@@ -1367,8 +1369,13 @@ Payload:
   "ticketId": 1,
   "ticketCode": "TKT-1001",
   "ticketTitle": "Login panel error",
-  "occurredAt": "2026-12-25T10:00:00.000Z"
+  "occurredAt": "2026-12-25T10:00:00.000Z",
+  "authorRole": "CUSTOMER",
+  "assigneeId": null,
+  "priority": "HIGH"
 }
 ```
 
-The payload intentionally excludes comment bodies, internal notes, author details and customer information. The client refreshes the affected ticket detail through the existing authenticated REST endpoint rather than trusting data from the event.
+Each event has a UUID string `eventId`, a non-blank ticket title and an ISO-8601 instant `occurredAt`. The `authorRole` is `CUSTOMER`, `EXPERT`, `MANAGER` or `ADMIN`. The `priority` is `LOW`, `MEDIUM`, `HIGH` or `URGENT`. The server always includes `assigneeId` as a numeric user ID or explicit JSON `null` when unassigned.
+
+The payload excludes comment bodies, internal notes, author names and customer information. Clients can refresh the ticket through the authenticated REST endpoint.

@@ -22,7 +22,14 @@ Set `VITE_USE_MOCK=false` and `VITE_API_BASE_URL=http://localhost:8089/api` in t
 
 ## Real-time ticket reply notifications
 
-The backend includes Spring WebSocket/STOMP support (`spring-boot-starter-websocket`) at `/api/ws`. Existing JWT authentication is performed on STOMP `CONNECT` frames via the `Authorization: Bearer <token>` header; customers may subscribe only to `/user/queue/ticket-replies`. Notifications are emitted after commit for public staff replies and delivered through the private user destination, with no persistence. WebSocket origins reuse `ticketing.cors.allowed-origins`, and the Nginx template must forward the `Upgrade` and `Connection` headers for `/api/`.
+Connect to `/api/ws` using STOMP over WebSocket and send `Authorization: Bearer <token>` in the STOMP `CONNECT` frame. All authenticated roles may subscribe only to `/user/queue/ticket-replies`. The server rejects other destinations and all client `SEND` frames. WebSocket origins reuse `ticketing.cors.allowed-origins`, and the Nginx template must forward the `Upgrade` and `Connection` headers for `/api/`.
+
+- A public reply from an `ADMIN`, `MANAGER` or `EXPERT` goes only to active `CUSTOMER` users in the ticket's customer organisation.
+- A public `CUSTOMER` reply goes to the assigned active `EXPERT`, if any. Active `MANAGER` and `ADMIN` users also receive it when the ticket is unassigned or its priority is `HIGH` or `URGENT`. A `LOW` or `MEDIUM` ticket assigned to a manager or admin produces no staff notification.
+- Staff need effective `tickets.view` and visibility through `tickets.viewAll`, ticket creation, assignment or membership in the ticket's customer organisation. Role defaults and individual grants and revocations apply.
+- Delivery happens after commit, once per recipient ID, excluding the author. Internal notes, rolled-back replies and opening attachment comments from multipart ticket creation produce no notifications. A delivery failure leaves the HTTP response and other recipients unaffected. Notifications are never persisted.
+
+The [notification payload](docs/API_CONTRACT.md#real-time-ticket-reply-notifications) includes the event ID, ticket ID, code and title, timestamp, author role, priority and `assigneeId` (explicitly `null` when unassigned). It excludes comment bodies, author names, internal notes and customer information.
 
 ## Server file storage
 

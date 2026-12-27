@@ -2,7 +2,6 @@ package org.mapnaom.ticketingspringbootapp.config;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import org.mapnaom.ticketingspringbootapp.enums.Role;
 import org.mapnaom.ticketingspringbootapp.notification.NotificationChannel;
 import org.springframework.http.HttpHeaders;
 import org.springframework.messaging.Message;
@@ -66,7 +65,6 @@ public class WebSocketAuthInterceptor implements ChannelInterceptor {
     private void authorizeSubscription(StompHeaderAccessor accessor) {
         WebSocketPrincipal principal = principal(accessor);
         if (principal == null) throw new MessagingException("Authentication required");
-        if (principal.user().role() != Role.CUSTOMER) throw new MessagingException("Forbidden");
         if (!NotificationChannel.TICKET_REPLIES_SUBSCRIPTION.equals(accessor.getDestination())) {
             throw new MessagingException("Forbidden");
         }
