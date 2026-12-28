@@ -20,6 +20,12 @@ public record UserRequest(
     String password,
     Long version
 ) {
+    public UserRequest {
+        if (username != null) username = username.strip();
+        if (fullName != null) fullName = fullName.strip();
+        if (email != null) email = email.strip();
+    }
+
     @Override
     public String toString() {
         return "UserRequest[redacted]";

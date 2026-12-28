@@ -13,6 +13,16 @@ import org.mapnaom.ticketingspringbootapp.dto.ticket.TicketDetail;
 import org.mapnaom.ticketingspringbootapp.dto.ticket.TicketDto;
 import org.mapnaom.ticketingspringbootapp.dto.ticket.TicketRequest;
 
+/***
+ * Service interface for managing tickets.
+ * ticket statuses:
+ *  - OPEN: The ticket has been created and is awaiting action.
+ *  - IN_PROGRESS: Work on the ticket is currently underway.
+ *  - WAITING_CUSTOMER: The ticket is waiting for a response or action from the
+ *  customer.
+ *  - RESOLVED: The issue described in the ticket has been resolved.
+ *  - CLOSED: The ticket has been closed and is no longer active.
+ */
 public interface TicketService {
     PageResponse<TicketDto> list(AuthUser caller, Map<String, String> query);
 

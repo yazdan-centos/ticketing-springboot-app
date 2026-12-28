@@ -2,6 +2,7 @@ package org.mapnaom.ticketingspringbootapp.service.impl;
 
 import org.mapnaom.ticketingspringbootapp.dto.auth.AuthUser;
 import org.mapnaom.ticketingspringbootapp.dto.permission.PermissionKey;
+import org.mapnaom.ticketingspringbootapp.service.InvalidFieldException;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
@@ -55,7 +56,7 @@ public final class ServiceSupport {
         });
         String digits = normalized.toString();
         if (!digits.matches("(?:\\+98|0)?9[0-9]{9}") && !(allowLandline && digits.matches("0[1-8][0-9]{9}"))) {
-            throw invalid("شماره تلفن معتبر نیست.");
+            throw new InvalidFieldException("phone", "شماره تلفن معتبر نیست.");
         }
         return digits;
     }

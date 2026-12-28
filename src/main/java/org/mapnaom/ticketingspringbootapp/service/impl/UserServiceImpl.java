@@ -1,6 +1,8 @@
 package org.mapnaom.ticketingspringbootapp.service.impl;
 
 import org.mapnaom.ticketingspringbootapp.service.UserService;
+import org.mapnaom.ticketingspringbootapp.service.InvalidFieldException;
+import org.mapnaom.ticketingspringbootapp.entity.Customer;
 import org.mapnaom.ticketingspringbootapp.dto.auth.AuthUser;
 import lombok.RequiredArgsConstructor;
 import org.mapnaom.ticketingspringbootapp.repository.TicketRepository;
@@ -59,16 +61,24 @@ public class UserServiceImpl implements UserService {
     }
 
     private UserDto save(User row, UserRequest request) {
-        ServiceSupport.requireUnique(repository.idByUsername(request.username().strip()), row.getId(), "username");
-        ServiceSupport.requireUnique(repository.idByEmail(request.email().strip()), row.getId(), "email");
+        ServiceSupport.requireUnique(repository.idByUsername(request.username()), row.getId(), "username");
+        ServiceSupport.requireUnique(repository.idByEmail(request.email()), row.getId(), "email");
+        String phone = ServiceSupport.phone(request.phone(), false);
+        Customer customer = null;
+        if (request.role() == Role.CUSTOMER) {
+            if (request.customerId() == null) {
+                throw new InvalidFieldException("customerId", "مشتری الزامی است.");
+            }
+            customer = customers.findById(request.customerId())
+                    .orElseThrow(() -> new InvalidFieldException("customerId", "شناسه واردشده معتبر نیست."));
+        }
         mapper.update(request, row);
-        row.setPhone(ServiceSupport.phone(request.phone(), false));
-        if (request.role() == Role.CUSTOMER && request.customerId() == null) throw ServiceSupport.invalid("مشتری الزامی است.");
-        row.setCustomer(request.role() == Role.CUSTOMER ? ServiceSupport.reference(customers, request.customerId()) : null);
+        row.setPhone(phone);
+        row.setCustomer(customer);
         if (row.getId() == null || request.password() != null && !request.password().isEmpty()) {
             if (request.password() == null || request.password().length() < 6
                     || request.password().getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 72) {
-                throw new org.mapnaom.ticketingspringbootapp.service.InvalidFieldException("password",
+                throw new InvalidFieldException("password",
                         "گذرواژه باید حداقل شش نویسه و حداکثر ۷۲ بایت باشد.");
             }
             row.setPassword(passwords.encode(request.password()));
