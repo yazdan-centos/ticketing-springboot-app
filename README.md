@@ -19,6 +19,8 @@ $env:TICKETING_JWT_SECRET = node -p "require('crypto').randomBytes(32).toString(
 
 Set `VITE_USE_MOCK=false` and `VITE_API_BASE_URL=http://localhost:8089/api` in the React client. The default allowed frontend origin is `http://localhost:5173`. Override it with `TICKETING_FRONTEND_ORIGIN`.
 
+Ticket lifecycle: persisted statuses are `OPEN`, `UNASSIGNED`, `IN_PROGRESS`, `RESOLVED` and `CLOSED`. Chat waiting states (`WAITING_CUSTOMER`, `WAITING_SUPPORT`) are derived from the latest public comment and exposed as `chatWaitingState`; they never change the ticket status. `RESOLVED` tickets are closed automatically by the scheduler after `ticketing.ticket.auto-close-days` (default 7, env `TICKETING_TICKET_AUTO_CLOSE_DAYS`). The scheduler check interval is `ticketing.ticket.auto-close-check-ms` (default 60000). `CLOSED` tickets reject every write operation.
+
 
 ## Real-time ticket reply notifications
 

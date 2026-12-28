@@ -73,15 +73,21 @@ DECISION: Use the React form schemas for lengths and email/mobile validation whe
 
 A ticket is visible with `tickets.viewAll`, or if the caller created it, is assigned to it, or has a non-null customerId equal to its customerId. Apply the endpoint authority independently. Ticket.code is `TKT-` followed by 1000 + id. Resolve display names/codes from linked records. Every TicketDetail includes comments ordered oldest first. Include internal comments only with `tickets.internalNotes`. Comment author name and role are snapshots. Set createdAt and updatedAt on creation and advance updatedAt on edits, status changes, assignments and comments.
 
-Enforce TICKET_TRANSITIONS against the persisted status in the write transaction. Same-status requests fail.
+Persisted ticket statuses are `OPEN`, `UNASSIGNED`, `IN_PROGRESS`, `RESOLVED` and `CLOSED`. `WAITING_CUSTOMER` and `WAITING_SUPPORT` are chat-session waiting states derived from the latest public comment (`chatWaitingState`: `NONE`, `WAITING_CUSTOMER`, `WAITING_SUPPORT`); they never change the ticket status, which stays `IN_PROGRESS` while chat is waiting. Ticket responses also include nullable `resolvedAt`.
 
-| Current | Allowed next |
+- Creation is system-controlled: a customer intake starts `OPEN`; a staff-created ticket without an assignee starts `UNASSIGNED`; a ticket created with an assignee starts `IN_PROGRESS`. Clients cannot submit a status.
+- Assigning or reassigning a non-CLOSED ticket sets the assignee and status to `IN_PROGRESS` atomically. Unassigning an `IN_PROGRESS` ticket moves it to `UNASSIGNED`; other unassignments preserve status.
+- Only staff with `tickets.changeStatus` may resolve or close. Resolve is allowed from `OPEN`, `UNASSIGNED` or `IN_PROGRESS` and sets `RESOLVED` with `resolvedAt`. Manual close is allowed from any non-CLOSED status. `RESOLVED` remains commentable.
+- `CLOSED` is final: every ticket write (update, delete, assign, resolve, close, comments and attachments) is rejected with 400. Reads and attachment downloads remain allowed.
+- The backend also closes `RESOLVED` tickets automatically after `ticketing.ticket.auto-close-days` (default 7 days, env `TICKETING_TICKET_AUTO_CLOSE_DAYS`).
+
+| Current | Allowed domain operations |
 |---|---|
-| OPEN | IN_PROGRESS, WAITING_CUSTOMER, RESOLVED, CLOSED |
-| IN_PROGRESS | WAITING_CUSTOMER, RESOLVED, CLOSED |
-| WAITING_CUSTOMER | IN_PROGRESS, RESOLVED, CLOSED |
-| RESOLVED | IN_PROGRESS, CLOSED |
-| CLOSED | IN_PROGRESS |
+| OPEN | assign -> IN_PROGRESS, resolve -> RESOLVED, close -> CLOSED |
+| UNASSIGNED | assign -> IN_PROGRESS, resolve -> RESOLVED, close -> CLOSED |
+| IN_PROGRESS | assign/reassign -> IN_PROGRESS, unassign -> UNASSIGNED, resolve -> RESOLVED, close -> CLOSED |
+| RESOLVED | assign -> IN_PROGRESS, close -> CLOSED, comments allowed |
+| CLOSED | none (read-only) |
 
 ## Auth
 
@@ -159,7 +165,7 @@ Return the current principal and effective authorities.
 
 Managers and administrators with `dashboard.view`, `users.view`, `tickets.view` and `tickets.viewAll` can retrieve the team workload with a bearer token. The response is an array ordered by expert full name and ID. Each entry contains `expertId`, `username`, `fullName`, the account flag `active`, `activeTicketCount`, and `tickets` in the same format as the ticket list items.
 
-Active assignments include `OPEN`, `IN_PROGRESS` and `WAITING_CUSTOMER` tickets, most recently updated first, with descending ticket ID breaking ties. Experts with no active assignments have a zero count and an empty array. Inactive expert accounts are included so managers can see assignments that need transferring.
+Active assignments include `OPEN`, `UNASSIGNED` and `IN_PROGRESS` tickets, most recently updated first, with descending ticket ID breaking ties. Experts with no active assignments have a zero count and an empty array. Inactive expert accounts are included so managers can see assignments that need transferring.
 
 </details>
 
@@ -185,8 +191,8 @@ Count visible tickets under Ticket scope. openTickets counts OPEN. unassignedTic
   "activeContracts": null,
   "byStatus": {
     "OPEN": 1,
+    "UNASSIGNED": 0,
     "IN_PROGRESS": 0,
-    "WAITING_CUSTOMER": 0,
     "RESOLVED": 0,
     "CLOSED": 0
   },
@@ -321,7 +327,7 @@ Return visible ticket detail with filtered comments.
 **Query** None.  
 **Body** TicketRequest (Request schemas) as JSON, or multipart form data with a JSON part named `ticket` containing the TicketRequest and one to five file parts named `files` (each up to 10 MiB). The ticket and files are committed together. The files are returned as attachments of an automatically created public comment.
 
-Use caller.customerId when non-null. Without `tickets.assign` force assigneeId to null. Set createdById to caller. Start OPEN if unassigned, otherwise IN_PROGRESS.
+Use caller.customerId when non-null. Without `tickets.assign` force assigneeId to null. Set createdById to caller. Initial status is system-controlled: `IN_PROGRESS` when assigned, `OPEN` for customer intake without an assignee, otherwise `UNASSIGNED` for staff-created tickets.
 
 **Success 201**
 
@@ -360,7 +366,7 @@ Use caller.customerId when non-null. Without `tickets.assign` force assigneeId t
 **Query** None.  
 **Body** TicketRequest (Request schemas).
 
-Use caller.customerId when non-null. Without `tickets.assign` preserve current assignee. Preserve status, creation time and creator.
+Use caller.customerId when non-null. Without `tickets.assign` preserve current assignee and status. With `tickets.assign`, an assignee change follows the assignment status rules; unrelated edits preserve status, creation time and creator. Reject writes to `CLOSED` tickets with 400.
 
 **Success 200**
 
@@ -388,7 +394,7 @@ Use caller.customerId when non-null. Without `tickets.assign` preserve current a
 }
 ```
 
-**ApiError** 401. 403. 400 invalid body. 404 missing or invisible ticket. 400 missing category/customer, missing or mismatched contract, or invalid assignee.
+**ApiError** 401. 403. 400 invalid body. 404 missing or invisible ticket. 400 missing category/customer, missing or mismatched contract, invalid assignee, or ticket is CLOSED.
 
 </details>
 
@@ -399,22 +405,22 @@ Use caller.customerId when non-null. Without `tickets.assign` preserve current a
 **Query** None.  
 **Body** None.
 
-Delete the visible ticket and all its comments atomically.
+Delete the visible ticket and all its comments atomically. Reject writes to `CLOSED` tickets with 400.
 
 **Success 204** Empty body.
 
-**ApiError** 401. 403. 404 missing or invisible ticket.
+**ApiError** 401. 403. 404 missing or invisible ticket. 400 ticket is CLOSED.
 
 </details>
 
 <details>
-<summary>POST /api/tickets/{id}/status</summary>
+<summary>POST /api/tickets/{id}/resolve</summary>
 
-**Access** JWT + `tickets.changeStatus`.  
+**Access** JWT + `tickets.changeStatus`, staff only.  
 **Query** None.  
-**Body** status (required TicketStatus string).
+**Body** None.
 
-Apply the Ticket scope and lifecycle transition table.
+Apply the Ticket scope. A support agent marks a non-CLOSED ticket `RESOLVED` from `OPEN`, `UNASSIGNED` or `IN_PROGRESS`, setting `resolvedAt`. `RESOLVED` remains commentable.
 
 **Success 200**
 
@@ -425,6 +431,7 @@ Apply the Ticket scope and lifecycle transition table.
   "title": "Login loop",
   "description": "Signing in returns me to the login page.",
   "status": "RESOLVED",
+  "chatWaitingState": "NONE",
   "priority": "HIGH",
   "categoryId": 4,
   "categoryName": "Bug report",
@@ -438,11 +445,53 @@ Apply the Ticket scope and lifecycle transition table.
   "createdByName": "Ali Rezaei",
   "createdAt": "2026-12-05T08:30:00.000Z",
   "updatedAt": "2026-12-06T09:00:00.000Z",
+  "resolvedAt": "2026-12-06T09:00:00.000Z",
   "comments": []
 }
 ```
 
-**ApiError** 401. 403. 400 invalid body. 404 missing or invisible ticket. 400 disallowed transition.
+**ApiError** 401. 403 non-staff or missing permission. 404 missing or invisible ticket. 400 ticket is CLOSED or current status cannot be resolved.
+
+</details>
+
+<details>
+<summary>POST /api/tickets/{id}/close</summary>
+
+**Access** JWT + `tickets.changeStatus`, staff only.  
+**Query** None.  
+**Body** None.
+
+Apply the Ticket scope and mark a non-CLOSED ticket `CLOSED`. Closed tickets cannot be reopened or modified. The same transition is applied automatically to `RESOLVED` tickets older than `ticketing.ticket.auto-close-days`.
+
+**Success 200**
+
+```json
+{
+  "id": 1,
+  "code": "TKT-1001",
+  "title": "Login loop",
+  "description": "Signing in returns me to the login page.",
+  "status": "CLOSED",
+  "chatWaitingState": "NONE",
+  "priority": "HIGH",
+  "categoryId": 4,
+  "categoryName": "Bug report",
+  "customerId": 1,
+  "customerName": "Pars Systems",
+  "contractId": 1,
+  "contractCode": "CT-1405-001",
+  "assigneeId": null,
+  "assigneeName": null,
+  "createdById": 5,
+  "createdByName": "Ali Rezaei",
+  "createdAt": "2026-12-05T08:30:00.000Z",
+  "updatedAt": "2026-12-06T09:00:00.000Z",
+  "resolvedAt": "2026-12-06T09:00:00.000Z",
+  "comments": []
+}
+```
+
+**ApiError** 401. 403 non-staff or missing permission. 404 missing or invisible ticket. 400 ticket is CLOSED.
 
 </details>
 
@@ -453,7 +502,7 @@ Apply the Ticket scope and lifecycle transition table.
 **Query** None.  
 **Body** assigneeId (required nullable ID).
 
-Null unassigns. Assigning a user moves OPEN to IN_PROGRESS. Other assignments and unassignments preserve status.
+Null unassigns; unassigning an `IN_PROGRESS` ticket moves it to `UNASSIGNED`, otherwise status is preserved. Assigning any non-CLOSED ticket atomically updates the assignee and moves it to `IN_PROGRESS` (clearing `resolvedAt`). Reject writes to `CLOSED` tickets.
 
 **Success 200**
 
@@ -464,6 +513,7 @@ Null unassigns. Assigning a user moves OPEN to IN_PROGRESS. Other assignments an
   "title": "Login loop",
   "description": "Signing in returns me to the login page.",
   "status": "IN_PROGRESS",
+  "chatWaitingState": "NONE",
   "priority": "HIGH",
   "categoryId": 4,
   "categoryName": "Bug report",
@@ -477,11 +527,12 @@ Null unassigns. Assigning a user moves OPEN to IN_PROGRESS. Other assignments an
   "createdByName": "Ali Rezaei",
   "createdAt": "2026-12-05T08:30:00.000Z",
   "updatedAt": "2026-12-06T09:00:00.000Z",
+  "resolvedAt": null,
   "comments": []
 }
 ```
 
-**ApiError** 401. 403. 400 invalid body. 404 missing or invisible ticket. 400 unknown, inactive or CUSTOMER assignee (field assigneeId).
+**ApiError** 401. 403. 400 invalid body. 404 missing or invisible ticket. 400 unknown, inactive or CUSTOMER assignee (field assigneeId) or ticket is CLOSED.
 
 </details>
 
@@ -494,7 +545,7 @@ Null unassigns. Assigning a user moves OPEN to IN_PROGRESS. Other assignments an
 **Query** None.  
 **Body** body (required trimmed nonblank string, max 4000), internal (required boolean).
 
-Require `tickets.internalNotes` as well for internal=true. Set author from the caller and update parent updatedAt to the comment creation time.
+Require `tickets.internalNotes` as well for internal=true. Set author from the caller and update parent updatedAt to the comment creation time. Public replies update the derived `chatWaitingState` but preserve the ticket lifecycle status. Reject writes to `CLOSED` tickets with 400.
 
 **Success 201**
 
@@ -511,7 +562,7 @@ Require `tickets.internalNotes` as well for internal=true. Set author from the c
 }
 ```
 
-**ApiError** 401. 403. 400 invalid body. 404 missing or invisible ticket. 403 internal note without tickets.internalNotes.
+**ApiError** 401. 403. 400 invalid body. 404 missing or invisible ticket. 403 internal note without tickets.internalNotes. 400 ticket is CLOSED.
 
 </details>
 

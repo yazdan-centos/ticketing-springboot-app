@@ -128,20 +128,18 @@ The review uses the 143 rules in the original service-layer audit. The original 
 | create, update | Prevent changing assignee without assignment permission | Present | Present | TicketServiceImpl.java, TicketMapper.java |
 | create | Creator must be the authenticated, existing user | Present | Present | TicketServiceImpl.java |
 | create | Generated ticket code must be unique and fit database length | Present | Present | TicketServiceImpl.java, TicketRepository.java |
-| create | Start OPEN when unassigned, otherwise IN_PROGRESS | Present | Present | TicketServiceImpl.java |
+| create | Start OPEN for customer intake, UNASSIGNED for staff-created unassigned tickets, IN_PROGRESS when assigned | Present | Present | TicketServiceImpl.java |
 | create | Creation and modification timestamps must be initialized consistently | Partial | Present | Ticket.onCreate and TicketServiceImpl.touch with V9 timestamp check |
 | update | Preserve creator, creation date, status and ticket code | Present | Present | TicketServiceImpl.java, TicketMapper.java, Ticket.java |
-| create, update, assign, changeStatus, addComment | Reject fractional IDs, numeric enums and incorrect JSON types | Missing | Present | JacksonConfig for ticket writes |
-| update, delete, assign, changeStatus, addComment | Ticket must exist and be visible to caller | Present | Present | TicketServiceImpl.java |
-| update, delete, assign, changeStatus, addComment | Lock ticket during write operations | Present | Present | TicketServiceImpl.java, TicketRepository.java |
+| create, update, assign, resolve, close, addComment | Reject fractional IDs, numeric enums and incorrect JSON types | Missing | Present | JacksonConfig for ticket writes |
+| update, delete, assign, resolve, close, addComment | Ticket must exist and be visible to caller | Present | Present | TicketServiceImpl.java |
+| update, delete, assign, resolve, close, addComment | Lock ticket during write operations | Present | Present | TicketServiceImpl.java, TicketRepository.java |
 | all mutations | Require independently appropriate endpoint authority | Present | Present | TicketController.java, ApiSecurity.java |
-| create, changeStatus, assign | Persist only supported ticket status values | Partial | Present | V9 ticket status check |
-| changeStatus | Reject absent or null requested status | Present | Present | StatusChangeRequest.java, TicketController.java |
-| changeStatus | Validate transition against current persisted status while locked | Present | Present | TicketServiceImpl.java, TicketRepository.java |
-| changeStatus | Reject same-status transitions | Present | Present | TicketServiceImpl.java |
-| assign | Move OPEN to IN_PROGRESS when assigning a user | Present | Present | TicketServiceImpl.java |
-| assign | Null unassigns and preserves current status | Present | Present | AssignRequest.java, TicketServiceImpl.java |
-| update, assign, changeStatus, addComment | Advance ticket modification timestamp | Present | Present | TicketServiceImpl.java |
+| create, assign, resolve, close | Persist only supported ticket lifecycle statuses; chat waiting state is derived | Partial | Present | V13 ticket status check, Ticket.java |
+| resolve, close | Validate current lifecycle status while locked; CLOSED rejects all writes | Present | Present | TicketServiceImpl.java, TicketRepository.java |
+| assign | Move non-CLOSED ticket to IN_PROGRESS atomically; unassigning IN_PROGRESS moves to UNASSIGNED | Present | Present | TicketServiceImpl.java |
+| assign | Null unassigns and preserves non-active status | Present | Present | AssignRequest.java, TicketServiceImpl.java |
+| update, assign, resolve, close, addComment | Advance ticket modification timestamp | Present | Present | TicketServiceImpl.java |
 | addComment | Body required, trimmed, nonblank and maximum 4,000 characters | Present | Present | CommentRequest.java, TicketController.java, TicketServiceImpl.java |
 | addComment | Internal flag required and non-null | Present | Present | CommentRequest.java, TicketComment.java |
 | addComment | Internal notes require special permission on JSON and multipart paths | Present | Present | TicketController.java, TicketServiceImpl.java |

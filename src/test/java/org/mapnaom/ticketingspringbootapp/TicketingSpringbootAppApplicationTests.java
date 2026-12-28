@@ -131,7 +131,7 @@ class TicketingSpringbootAppApplicationTests {
         db.update("UPDATE users SET full_name='A', active=false WHERE role='EXPERT'");
         entities.clear();
         login("EXPERT", null);
-        for (String status : new String[]{"OPEN", "IN_PROGRESS", "WAITING_CUSTOMER", "RESOLVED", "CLOSED"}) {
+        for (String status : new String[]{"OPEN", "IN_PROGRESS", "UNASSIGNED", "RESOLVED", "CLOSED"}) {
             db.update("""
                     INSERT INTO tickets(code,title,description,status,priority,category_id,customer_id,
                                         assignee_id,created_by_id,created_at,updated_at)
@@ -144,7 +144,7 @@ class TicketingSpringbootAppApplicationTests {
                 .andExpect(jsonPath("$[0].active").value(false))
                 .andExpect(jsonPath("$[0].activeTicketCount").value(3))
                 .andExpect(jsonPath("$[0].tickets.length()").value(3))
-                .andExpect(jsonPath("$[0].tickets[0].status").value("WAITING_CUSTOMER"))
+                .andExpect(jsonPath("$[0].tickets[0].status").value("UNASSIGNED"))
                 .andExpect(jsonPath("$[0].tickets[1].status").value("IN_PROGRESS"))
                 .andExpect(jsonPath("$[0].tickets[2].status").value("OPEN"))
                 .andExpect(jsonPath("$[0].tickets[0].description").value("Offline"))
@@ -211,9 +211,15 @@ class TicketingSpringbootAppApplicationTests {
         api.perform(post("/api/tickets/{id}/assign", id).header("Authorization", admin).contentType("application/json")
                         .content(json.writeValueAsString(java.util.Map.of("assigneeId", expertId))))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("IN_PROGRESS"));
-        api.perform(post("/api/tickets/{id}/status", id).header("Authorization", admin).contentType("application/json")
-                        .content("{\"status\":\"RESOLVED\"}"))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.assigneeName").value("Support"));
+        api.perform(post("/api/tickets/{id}/resolve", id).header("Authorization", admin))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.assigneeName").value("Support"))
+                .andExpect(jsonPath("$.status").value("RESOLVED"))
+                .andExpect(jsonPath("$.resolvedAt").isString());
+        api.perform(post("/api/tickets/{id}/close", id).header("Authorization", admin))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("CLOSED"));
+        api.perform(post("/api/tickets/{id}/comments", id).header("Authorization", admin)
+                        .contentType("application/json").content("{\"body\":\"late\",\"internal\":false}"))
+                .andExpect(status().isBadRequest());
     }
 
     @Test
@@ -465,8 +471,8 @@ class TicketingSpringbootAppApplicationTests {
         api.perform(post("/api/auth/login").contentType("application/json")
                         .content("{\"username\":12345,\"password\":123456}"))
                 .andExpect(status().isBadRequest());
-        api.perform(post("/api/tickets/1/status").header("Authorization", token)
-                        .contentType("application/json").content("{\"status\":1}"))
+        api.perform(post("/api/tickets/1/assign").header("Authorization", token)
+                        .contentType("application/json").content("{\"assigneeId\":1.5}"))
                 .andExpect(status().isBadRequest());
     }
 

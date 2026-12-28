@@ -88,6 +88,44 @@ public class TicketServiceImpl implements TicketService {
                 .orElseThrow(() -> ServiceSupport.invalid("کاربر انتخاب‌شده قابل ارجاع نیست."));
     }
 
+    private static Long userId(User user) {
+        return user == null ? null : user.getId();
+    }
+
+    /** New customer intake is OPEN; staff-created tickets are already triaged. */
+    static TicketStatus initialStatus(Role callerRole, boolean assigned) {
+        if (assigned) return TicketStatus.IN_PROGRESS;
+        return callerRole == Role.CUSTOMER ? TicketStatus.OPEN : TicketStatus.UNASSIGNED;
+    }
+
+    /** Assignment always moves a non-closed ticket to IN_PROGRESS; unassigning returns active work to UNASSIGNED. */
+    static TicketStatus statusAfterAssignment(TicketStatus current, boolean assigned) {
+        if (assigned) return TicketStatus.IN_PROGRESS;
+        return current == TicketStatus.IN_PROGRESS ? TicketStatus.UNASSIGNED : current;
+    }
+
+    static boolean canResolve(TicketStatus current) {
+        return current == TicketStatus.OPEN
+                || current == TicketStatus.UNASSIGNED
+                || current == TicketStatus.IN_PROGRESS;
+    }
+
+    static boolean canClose(TicketStatus current) {
+        return current != TicketStatus.CLOSED;
+    }
+
+    private static void requireMutable(Ticket ticket) {
+        if (ticket.getStatus() == TicketStatus.CLOSED) {
+            throw ServiceSupport.invalid("تیکت بسته‌شده قابل تغییر نیست.");
+        }
+    }
+
+    private static void requireSupportAgent(AuthUser caller) {
+        if (caller.role() == Role.CUSTOMER || !ServiceSupport.has(caller, PermissionKey.TICKETS_CHANGE_STATUS)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "شما مجاز به انجام این عملیات نیستید.");
+        }
+    }
+
     private void edit(AuthUser caller, Ticket ticket, TicketRequest request) {
         long customerId = caller.customerId() == null ? request.customerId() : caller.customerId();
         if (customerId <= 0) throw ServiceSupport.invalid("شناسه مشتری معتبر نیست.");
@@ -97,7 +135,15 @@ public class TicketServiceImpl implements TicketService {
                 .orElseThrow(() -> ServiceSupport.invalid("شناسه واردشده معتبر نیست."));
         if (contract != null && contract.getCustomer().getId() != customerId) throw ServiceSupport.invalid("قرارداد متعلق به مشتری نیست.");
         ticket.setContract(contract);
-        if (ServiceSupport.has(caller, PermissionKey.TICKETS_ASSIGN)) ticket.setAssignee(assignee(request.assigneeId()));
+        if (ServiceSupport.has(caller, PermissionKey.TICKETS_ASSIGN)) {
+            User nextAssignee = assignee(request.assigneeId());
+            boolean changed = !Objects.equals(userId(ticket.getAssignee()), userId(nextAssignee));
+            ticket.setAssignee(nextAssignee);
+            if (ticket.getId() != null && changed) {
+                ticket.setStatus(statusAfterAssignment(ticket.getStatus(), nextAssignee != null));
+                if (nextAssignee != null) ticket.setResolvedAt(null);
+            }
+        }
         mapper.update(request, ticket);
         if (ticket.getId() != null) touch(ticket);
     }
@@ -112,7 +158,7 @@ public class TicketServiceImpl implements TicketService {
         Ticket ticket = new Ticket();
         edit(caller, ticket, request);
         ticket.setCreatedBy(ServiceSupport.reference(users, caller.id()));
-        ticket.setStatus(ticket.getAssignee() == null ? TicketStatus.OPEN : TicketStatus.IN_PROGRESS);
+        ticket.setStatus(initialStatus(caller.role(), ticket.getAssignee() != null));
         // The identity is assigned by PostgreSQL on insert. Replace this value in the same transaction.
         String temporaryCode;
         do {
@@ -140,6 +186,7 @@ public class TicketServiceImpl implements TicketService {
     @Override
     public TicketDetail update(AuthUser caller, long id, TicketRequest request) {
         Ticket ticket = load(caller, id, true);
+        requireMutable(ticket);
         edit(caller, ticket, request);
         tickets.flush();
         return detail(caller, ticket);
@@ -148,25 +195,30 @@ public class TicketServiceImpl implements TicketService {
     @Override
     public void delete(AuthUser caller, long id) {
         Ticket ticket = load(caller, id, true);
+        requireMutable(ticket);
         tickets.delete(ticket);
     }
 
-    static boolean canTransition(TicketStatus current, TicketStatus next) {
-        return switch (current) {
-            case OPEN -> next != TicketStatus.OPEN;
-            case IN_PROGRESS -> next == TicketStatus.WAITING_CUSTOMER || next == TicketStatus.RESOLVED || next == TicketStatus.CLOSED;
-            case WAITING_CUSTOMER -> next == TicketStatus.IN_PROGRESS || next == TicketStatus.RESOLVED || next == TicketStatus.CLOSED;
-            case RESOLVED -> next == TicketStatus.IN_PROGRESS || next == TicketStatus.CLOSED;
-            case CLOSED -> next == TicketStatus.IN_PROGRESS;
-        };
+    @Override
+    public TicketDetail resolve(AuthUser caller, long id) {
+        requireSupportAgent(caller);
+        Ticket ticket = load(caller, id, true);
+        requireMutable(ticket);
+        if (!canResolve(ticket.getStatus())) throw ServiceSupport.invalid("تغییر وضعیت انتخاب‌شده مجاز نیست.");
+        ticket.setStatus(TicketStatus.RESOLVED);
+        ticket.setResolvedAt(Instant.now());
+        touch(ticket);
+        tickets.flush();
+        return detail(caller, ticket);
     }
 
     @Override
-    public TicketDetail changeStatus(AuthUser caller, long id, StatusChangeRequest request) {
+    public TicketDetail close(AuthUser caller, long id) {
+        requireSupportAgent(caller);
         Ticket ticket = load(caller, id, true);
-        TicketStatus next = request.status();
-        if (!canTransition(ticket.getStatus(), next)) throw ServiceSupport.invalid("تغییر وضعیت انتخاب‌شده مجاز نیست.");
-        ticket.setStatus(next);
+        requireMutable(ticket);
+        if (!canClose(ticket.getStatus())) throw ServiceSupport.invalid("تغییر وضعیت انتخاب‌شده مجاز نیست.");
+        ticket.setStatus(TicketStatus.CLOSED);
         touch(ticket);
         tickets.flush();
         return detail(caller, ticket);
@@ -175,11 +227,30 @@ public class TicketServiceImpl implements TicketService {
     @Override
     public TicketDetail assign(AuthUser caller, long id, AssignRequest request) {
         Ticket ticket = load(caller, id, true);
-        ticket.setAssignee(assignee(request.assigneeId()));
-        if (ticket.getAssignee() != null && ticket.getStatus() == TicketStatus.OPEN) ticket.setStatus(TicketStatus.IN_PROGRESS);
+        requireMutable(ticket);
+        User nextAssignee = assignee(request.assigneeId());
+        ticket.setAssignee(nextAssignee);
+        ticket.setStatus(statusAfterAssignment(ticket.getStatus(), nextAssignee != null));
+        if (nextAssignee != null) ticket.setResolvedAt(null);
         touch(ticket);
         tickets.flush();
         return detail(caller, ticket);
+    }
+
+    @Override
+    public int closeResolvedBefore(Instant cutoff) {
+        if (cutoff == null) throw new IllegalArgumentException("cutoff is required");
+        int closed = 0;
+        for (Long id : tickets.findIdsForAutoClose(TicketStatus.RESOLVED, cutoff)) {
+            Ticket ticket = tickets.lockById(id).orElse(null);
+            if (ticket == null || ticket.getStatus() != TicketStatus.RESOLVED) continue;
+            if (ticket.getResolvedAt() == null || ticket.getResolvedAt().isAfter(cutoff)) continue;
+            ticket.setStatus(TicketStatus.CLOSED);
+            touch(ticket);
+            closed++;
+        }
+        if (closed > 0) tickets.flush();
+        return closed;
     }
 
     @Override
@@ -190,6 +261,7 @@ public class TicketServiceImpl implements TicketService {
     private TicketCommentDto saveComment(AuthUser caller, long id, CommentRequest request,
                                          List<MultipartFile> files, boolean notifyRecipients) {
         Ticket ticket = load(caller, id, true);
+        requireMutable(ticket);
         if (request.internal() && !ServiceSupport.has(caller, PermissionKey.TICKETS_INTERNAL_NOTES)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "شما مجاز به انجام این عملیات نیستید.");
         }

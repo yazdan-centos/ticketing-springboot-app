@@ -2,8 +2,8 @@ package org.mapnaom.ticketingspringbootapp.enums;
 
 public enum TicketStatus {
     OPEN("باز"),
+    UNASSIGNED("تخصیص‌نیافته"),
     IN_PROGRESS("در حال بررسی"),
-    WAITING_CUSTOMER("در انتظار مشتری"),
     RESOLVED("حل‌شده"),
     CLOSED("بسته‌شده");
 

@@ -27,7 +27,7 @@ public class DashboardServiceImpl implements DashboardService {
     @Override
     @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
     public List<ExpertWorkload> expertWorkloads() {
-        var activeStatuses = EnumSet.of(TicketStatus.OPEN, TicketStatus.IN_PROGRESS, TicketStatus.WAITING_CUSTOMER);
+        var activeStatuses = EnumSet.of(TicketStatus.OPEN, TicketStatus.UNASSIGNED, TicketStatus.IN_PROGRESS);
         var assigned = tickets.findByAssigneeRoleAndStatusInOrderByUpdatedAtDescIdDesc(Role.EXPERT, activeStatuses);
         Map<Long, List<TicketDto>> byExpert = new HashMap<>();
         for (var ticket : assigned) {

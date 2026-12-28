@@ -2,6 +2,7 @@ package org.mapnaom.ticketingspringbootapp.dto.ticket;
 
 import java.time.Instant;
 import java.util.List;
+import org.mapnaom.ticketingspringbootapp.enums.ChatWaitingState;
 import org.mapnaom.ticketingspringbootapp.enums.TicketPriority;
 import org.mapnaom.ticketingspringbootapp.enums.TicketStatus;
 
@@ -11,6 +12,7 @@ public record TicketDetail(
     String title,
     String description,
     TicketStatus status,
+    ChatWaitingState chatWaitingState,
     TicketPriority priority,
     long categoryId,
     String categoryName,
@@ -24,5 +26,6 @@ public record TicketDetail(
     String createdByName,
     Instant createdAt,
     Instant updatedAt,
+    Instant resolvedAt,
     List<TicketCommentDto> comments
 ) {}

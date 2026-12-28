@@ -78,6 +78,14 @@ class ControllerContractTests {
             {"title":"t","description":"d","priority":"LOW","categoryId":4,"customerId":1,"contractId":null,"assigneeId":null}""";
 
     @Test
+    void resolvesAndClosesThroughDedicatedActions() throws Exception {
+        api.perform(post("/api/tickets/4/resolve")).andExpect(status().isOk());
+        verify(tickets).resolve(isNull(), eq(4L));
+        api.perform(post("/api/tickets/4/close")).andExpect(status().isOk());
+        verify(tickets).close(isNull(), eq(4L));
+    }
+
+    @Test
     void createsTicketFromJson() throws Exception {
         api.perform(post("/api/tickets").contentType("application/json").content(TICKET))
                 .andExpect(status().isCreated());

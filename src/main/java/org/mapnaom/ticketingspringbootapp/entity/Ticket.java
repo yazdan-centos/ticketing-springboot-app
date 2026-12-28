@@ -1,10 +1,13 @@
 package org.mapnaom.ticketingspringbootapp.entity;
 
 import jakarta.persistence.*;
+import org.mapnaom.ticketingspringbootapp.enums.ChatWaitingState;
+import org.mapnaom.ticketingspringbootapp.enums.Role;
 import org.mapnaom.ticketingspringbootapp.enums.TicketPriority;
 import org.mapnaom.ticketingspringbootapp.enums.TicketStatus;
 
 import java.time.Instant;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.Set;
 
@@ -83,8 +86,28 @@ public class Ticket {
     @Column(nullable = false)
     private Instant updatedAt;
 
+    @Column(name = "resolved_at")
+    private Instant resolvedAt;
+
     @OneToMany(mappedBy = "ticket", cascade = CascadeType.ALL, orphanRemoval = true)
     private Set<TicketComment> comments = new HashSet<>();
+
+    /**
+     * Derived from the latest public chat message. Waiting states never live in
+     * the ticket lifecycle status column.
+     */
+    @Transient
+    public ChatWaitingState getChatWaitingState() {
+        return comments.stream()
+                .filter(comment -> !comment.isInternal())
+                .max(Comparator
+                        .comparing(TicketComment::getCreatedAt, Comparator.nullsFirst(Comparator.naturalOrder()))
+                        .thenComparing(TicketComment::getId, Comparator.nullsFirst(Comparator.naturalOrder())))
+                .map(comment -> comment.getAuthorRole() == Role.CUSTOMER
+                        ? ChatWaitingState.WAITING_SUPPORT
+                        : ChatWaitingState.WAITING_CUSTOMER)
+                .orElse(ChatWaitingState.NONE);
+    }
 
     @PrePersist
     protected void onCreate() {

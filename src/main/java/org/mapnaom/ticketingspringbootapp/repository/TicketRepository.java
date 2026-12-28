@@ -21,4 +21,11 @@ public interface TicketRepository extends JpaRepository<Ticket, Long> {
     boolean existsByCategoryId(long id);
     boolean existsByCreatedByIdOrAssigneeId(long creatorId, long assigneeId);
     boolean existsByCode(String code);
+
+    @org.springframework.data.jpa.repository.Query("""
+            select t.id from Ticket t
+            where t.status = :status and t.resolvedAt is not null and t.resolvedAt <= :cutoff
+            order by t.id
+            """)
+    List<Long> findIdsForAutoClose(TicketStatus status, java.time.Instant cutoff);
 }

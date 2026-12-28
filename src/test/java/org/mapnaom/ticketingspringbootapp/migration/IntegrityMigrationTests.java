@@ -43,13 +43,22 @@ class IntegrityMigrationTests {
                         VALUES ('T','title','test','OPEN','LOW',1,1,1,1,now(),now())
                         """);
                 sql.execute("""
+                        INSERT INTO tickets(code,title,description,status,priority,category_id,customer_id,created_by_id,created_at,updated_at)
+                        VALUES ('T2','title','test','WAITING_CUSTOMER','LOW',1,1,1,now(),now())
+                        """);
+                sql.execute("""
                         INSERT INTO ticket_comments(ticket_id,author_id,author_name,author_role,body,internal,created_at)
                         VALUES (1,1,'Old','EXPERT','test',false,now())
                         """);
                 sql.execute("INSERT INTO comment_attachments(comment_id,file_name,storage_key,file_size) VALUES (1,'test',gen_random_uuid(),0)");
                 assertFalse(sql.executeQuery(preflight).next());
-                config.target("12").load().migrate();
+                config.target("13").load().migrate();
                 assertTrue(sql.executeQuery("SELECT 1 FROM users WHERE username='old' AND version=0").next());
+                try (var rows = sql.executeQuery("SELECT status, resolved_at FROM tickets WHERE code='T2'")) {
+                    assertTrue(rows.next());
+                    assertEquals("IN_PROGRESS", rows.getString(1));
+                    assertNull(rows.getObject(2));
+                }
                 var keys = new java.util.HashSet<String>();
                 try (var rows = sql.executeQuery("SELECT permission_key FROM permission_catalogue")) {
                     while (rows.next()) keys.add(rows.getString(1));

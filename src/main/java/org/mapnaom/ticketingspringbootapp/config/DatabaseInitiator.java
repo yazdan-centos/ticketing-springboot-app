@@ -241,16 +241,20 @@ public class DatabaseInitiator implements CommandLineRunner {
                 Instant.parse("2026-12-02T09:00:00Z"), Instant.parse("2026-12-06T09:40:00Z")));
         tickets.save(new Ticket("TKT-1005", "نیاز به آموزش ماژول انبار",
                 "برای کارکنان جدید انبار یک جلسه آموزشی آنلاین نیاز داریم.",
-                TicketStatus.WAITING_CUSTOMER, TicketPriority.LOW, training, sepehr, null, expert, manager,
+                TicketStatus.IN_PROGRESS, TicketPriority.LOW, training, sepehr, null, expert, manager,
                 Instant.parse("2026-11-28T11:00:00Z"), Instant.parse("2026-12-01T15:10:00Z")));
-        tickets.save(new Ticket("TKT-1006", "بازنشانی گذرواژه کاربران سازمان",
+        Ticket resolvedBilling = new Ticket("TKT-1006", "بازنشانی گذرواژه کاربران سازمان",
                 "گذرواژه سه نفر از همکاران واحد مالی نیاز به بازنشانی دارد.",
                 TicketStatus.RESOLVED, TicketPriority.MEDIUM, security, bank, bankSupport, expert2, customer2,
-                Instant.parse("2026-11-25T14:20:00Z"), Instant.parse("2026-11-26T09:05:00Z")));
-        tickets.save(new Ticket("TKT-1007", "خطای ۵۰۰ هنگام ثبت فاکتور",
+                Instant.parse("2026-11-25T14:20:00Z"), Instant.parse("2026-11-26T09:05:00Z"));
+        resolvedBilling.setResolvedAt(Instant.parse("2026-11-26T09:05:00Z"));
+        tickets.save(resolvedBilling);
+        Ticket resolvedInvoice = new Ticket("TKT-1007", "خطای ۵۰۰ هنگام ثبت فاکتور",
                 "هنگام ثبت فاکتورهای با بیش از ۵۰ ردیف، سامانه خطای داخلی سرور برمی‌گرداند.",
                 TicketStatus.RESOLVED, TicketPriority.URGENT, bugs, alborz, portal, expert, customer3,
-                Instant.parse("2026-11-20T08:10:00Z"), Instant.parse("2026-11-22T16:45:00Z")));
+                Instant.parse("2026-11-20T08:10:00Z"), Instant.parse("2026-11-22T16:45:00Z"));
+        resolvedInvoice.setResolvedAt(Instant.parse("2026-11-22T16:45:00Z"));
+        tickets.save(resolvedInvoice);
         tickets.save(new Ticket("TKT-1008", "تغییر سطح دسترسی کاربران",
                 "دو نفر از کاربران بخش فروش باید دسترسی گزارش‌گیری داشته باشند.",
                 TicketStatus.CLOSED, TicketPriority.MEDIUM, security, pars, parsSupport, expert2, customer,
@@ -273,7 +277,7 @@ public class DatabaseInitiator implements CommandLineRunner {
                 Instant.parse("2026-10-15T09:30:00Z"), Instant.parse("2026-10-17T13:15:00Z")));
         tickets.save(new Ticket("TKT-1013", "درخواست گزارش امنیتی فصلی",
                 "گزارش ارزیابی امنیتی فصل پاییز را برای ارائه به حراست نیاز داریم.",
-                TicketStatus.WAITING_CUSTOMER, TicketPriority.MEDIUM, security, alborz, portal, expert, customer3,
+                TicketStatus.IN_PROGRESS, TicketPriority.MEDIUM, security, alborz, portal, expert, customer3,
                 Instant.parse("2026-11-18T15:00:00Z"), Instant.parse("2026-11-24T10:30:00Z")));
         tickets.save(new Ticket("TKT-1014", "خطا در چاپ فاکتور از مرورگر",
                 "هنگام چاپ فاکتور، ستون مبلغ از صفحه بیرون می‌زند و بریده می‌شود.",

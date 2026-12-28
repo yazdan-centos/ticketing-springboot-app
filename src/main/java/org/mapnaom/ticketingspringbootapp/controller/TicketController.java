@@ -76,10 +76,16 @@ public class TicketController {
         service.delete(caller, id);
     }
 
-    @PostMapping("/{id}/status")
+    @PostMapping("/{id}/resolve")
     @PreAuthorize("hasAuthority('tickets.changeStatus')")
-    public TicketDetail changeStatus(@AuthenticationPrincipal AuthUser caller, @PathVariable long id, @Valid @RequestBody StatusChangeRequest request) {
-        return service.changeStatus(caller, id, request);
+    public TicketDetail resolve(@AuthenticationPrincipal AuthUser caller, @PathVariable long id) {
+        return service.resolve(caller, id);
+    }
+
+    @PostMapping("/{id}/close")
+    @PreAuthorize("hasAuthority('tickets.changeStatus')")
+    public TicketDetail close(@AuthenticationPrincipal AuthUser caller, @PathVariable long id) {
+        return service.close(caller, id);
     }
 
     @PostMapping("/{id}/assign")
