@@ -4,7 +4,7 @@ public class DuplicateFieldException extends RuntimeException {
     private final String field;
 
     public DuplicateFieldException(String field) {
-        super("این عملیات با اطلاعات موجود تداخل دارد.");
+        super("Duplicate field: " + field);
         this.field = field;
     }
 

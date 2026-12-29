@@ -5,12 +5,12 @@ import org.mapnaom.ticketingspringbootapp.dto.permission.PermissionKey;
 import org.mapnaom.ticketingspringbootapp.service.InvalidFieldException;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.http.HttpStatus;
-import org.springframework.web.server.ResponseStatusException;
+import org.mapnaom.ticketingspringbootapp.service.BusinessException;
 
 public final class ServiceSupport {
     static void requireVersion(Long supplied, long current) {
         if (supplied == null || supplied < 0) {
-            throw new org.mapnaom.ticketingspringbootapp.service.InvalidFieldException("version", "نسخه رکورد الزامی است.");
+            throw new InvalidFieldException("version", "نسخه اطلاعات معتبر نیست. صفحه را تازه‌سازی کنید.");
         }
         if (supplied != current) throw new org.springframework.dao.OptimisticLockingFailureException("Stale edit");
     }
@@ -25,20 +25,25 @@ public final class ServiceSupport {
         return repo.findById(id).orElseThrow(ServiceSupport::missing);
     }
 
-    static <T> T reference(JpaRepository<T, Long> repo, long id) {
-        return repo.findById(id).orElseThrow(() -> invalid("شناسه واردشده معتبر نیست."));
+    static <T> T reference(JpaRepository<T, Long> repo, long id, String field) {
+        return repo.findById(id).orElseThrow(() -> new InvalidFieldException(field, switch (field) {
+            case "customerId" -> "مشتری انتخاب‌شده یافت نشد.";
+            case "categoryId" -> "دسته‌بندی انتخاب‌شده یافت نشد.";
+            case "userId" -> "حساب کاربری شما یافت نشد.";
+            default -> "اطلاعات مرتبط یافت نشد.";
+        }));
     }
 
-    static ResponseStatusException missing() {
-        return new ResponseStatusException(HttpStatus.NOT_FOUND, "رکورد یافت نشد.");
+    static BusinessException missing() {
+        return new BusinessException(HttpStatus.NOT_FOUND, "رکورد یافت نشد.");
     }
 
-    static ResponseStatusException invalid(String message) {
-        return new ResponseStatusException(HttpStatus.BAD_REQUEST, message);
+    static BusinessException invalid(String message) {
+        return new BusinessException(HttpStatus.BAD_REQUEST, message);
     }
 
-    static ResponseStatusException conflict() {
-        return new ResponseStatusException(HttpStatus.CONFLICT, "این عملیات با اطلاعات موجود تداخل دارد.");
+    static BusinessException conflict(String reason) {
+        return new BusinessException(HttpStatus.CONFLICT, reason);
     }
 
     static String optional(String value) {

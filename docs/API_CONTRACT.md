@@ -36,13 +36,13 @@ DECISION: Return 400 for fractional pagination and malformed date filters. Integ
 
 ### Errors
 
-All endpoint error lists use ApiError. The timestamp is the current instant, status is the HTTP status, error is its reason phrase, message is user-facing (use the corresponding Persian strings in `src/i18n/fa.ts`), and path is the resource path relative to /api without query. Include fieldErrors (field name → message) when available, including field-specific conflicts.
+All endpoint error lists use ApiError. The timestamp is the current instant, status is the HTTP status, error is its reason phrase, message is a Persian sentence describing the action and cause, and path is the resource path relative to /api without query. Include fieldErrors (field name → message) when available, including field-specific conflicts.
 
 ```json
-{"timestamp":"2026-12-05T08:30:00.000Z","status":400,"error":"Bad Request","message":"اطلاعات واردشده معتبر نیست","path":"/contracts","fieldErrors":{"endDate":"تاریخ پایان باید بعد از تاریخ شروع باشد"}}
+{"timestamp":"2026-12-05T08:30:00.000Z","status":400,"error":"Bad Request","message":"ثبت قرارداد انجام نشد، چون تاریخ پایان نمی‌تواند قبل از تاریخ شروع باشد.","path":"/contracts","fieldErrors":{"endDate":"تاریخ پایان نمی‌تواند قبل از تاریخ شروع باشد."}}
 ```
 
-401 on protected routes covers missing, invalid or expired JWT and missing or disabled principal. 403 means the authenticated caller fails the endpoint access rule. 404 on scoped ticket routes covers both missing and invisible tickets. 409 covers the named uniqueness and deletion conflicts.
+401 on protected routes covers missing, invalid or expired JWT and missing or disabled principal. 403 means the authenticated caller fails the endpoint access rule. 404 on scoped ticket routes covers both missing and invisible tickets. 409 covers uniqueness, dependency, concurrent edit and ticket state conflicts.
 
 DECISION: Use 400 for malformed JSON, incorrect body types, missing required fields, form validation and explicit mock validation failures. The DTO permits 422 Unprocessable Entity but no current handler emits it.
 
@@ -78,7 +78,7 @@ Persisted ticket statuses are `OPEN`, `UNASSIGNED`, `IN_PROGRESS`, `RESOLVED` an
 - Creation is system-controlled: a customer intake starts `OPEN`; a staff-created ticket without an assignee starts `UNASSIGNED`; a ticket created with an assignee starts `IN_PROGRESS`. Clients cannot submit a status.
 - Assigning or reassigning a non-CLOSED ticket sets the assignee and status to `IN_PROGRESS` atomically. Unassigning an `IN_PROGRESS` ticket moves it to `UNASSIGNED`; other unassignments preserve status.
 - Only staff with `tickets.changeStatus` may resolve or close. Resolve is allowed from `OPEN`, `UNASSIGNED` or `IN_PROGRESS` and sets `RESOLVED` with `resolvedAt`. Manual close is allowed from any non-CLOSED status. `RESOLVED` remains commentable.
-- `CLOSED` is final: every ticket write (update, delete, assign, resolve, close, comments and attachments) is rejected with 400. Reads and attachment downloads remain allowed.
+- `CLOSED` is final: every ticket write (update, delete, assign, resolve, close, comments and attachments) is rejected with 409. Reads and attachment downloads remain allowed.
 - The backend also closes `RESOLVED` tickets automatically after `ticketing.ticket.auto-close-days` (default 7 days, env `TICKETING_TICKET_AUTO_CLOSE_DAYS`).
 
 | Current | Allowed domain operations |
@@ -366,7 +366,7 @@ Use caller.customerId when non-null. Without `tickets.assign` force assigneeId t
 **Query** None.  
 **Body** TicketRequest (Request schemas).
 
-Use caller.customerId when non-null. Without `tickets.assign` preserve current assignee and status. With `tickets.assign`, an assignee change follows the assignment status rules; unrelated edits preserve status, creation time and creator. Reject writes to `CLOSED` tickets with 400.
+Use caller.customerId when non-null. Without `tickets.assign` preserve current assignee and status. With `tickets.assign`, an assignee change follows the assignment status rules; unrelated edits preserve status, creation time and creator. Reject writes to `CLOSED` tickets with 409.
 
 **Success 200**
 
@@ -394,7 +394,7 @@ Use caller.customerId when non-null. Without `tickets.assign` preserve current a
 }
 ```
 
-**ApiError** 401. 403. 400 invalid body. 404 missing or invisible ticket. 400 missing category/customer, missing or mismatched contract, invalid assignee, or ticket is CLOSED.
+**ApiError** 401. 403. 400 invalid body. 404 missing or invisible ticket. 400 missing category/customer, missing or mismatched contract, or invalid assignee. 409 ticket is CLOSED.
 
 </details>
 
@@ -405,11 +405,11 @@ Use caller.customerId when non-null. Without `tickets.assign` preserve current a
 **Query** None.  
 **Body** None.
 
-Delete the visible ticket and all its comments atomically. Reject writes to `CLOSED` tickets with 400.
+Delete the visible ticket and all its comments atomically. Reject writes to `CLOSED` tickets with 409.
 
 **Success 204** Empty body.
 
-**ApiError** 401. 403. 404 missing or invisible ticket. 400 ticket is CLOSED.
+**ApiError** 401. 403. 404 missing or invisible ticket. 409 ticket is CLOSED.
 
 </details>
 
@@ -450,7 +450,7 @@ Apply the Ticket scope. A support agent marks a non-CLOSED ticket `RESOLVED` fro
 }
 ```
 
-**ApiError** 401. 403 non-staff or missing permission. 404 missing or invisible ticket. 400 ticket is CLOSED or current status cannot be resolved.
+**ApiError** 401. 403 non-staff or missing permission. 404 missing or invisible ticket. 409 ticket is CLOSED or current status cannot be resolved.
 
 </details>
 
@@ -491,7 +491,7 @@ Apply the Ticket scope and mark a non-CLOSED ticket `CLOSED`. Closed tickets can
 }
 ```
 
-**ApiError** 401. 403 non-staff or missing permission. 404 missing or invisible ticket. 400 ticket is CLOSED.
+**ApiError** 401. 403 non-staff or missing permission. 404 missing or invisible ticket. 409 ticket is CLOSED.
 
 </details>
 
@@ -532,7 +532,7 @@ Null unassigns; unassigning an `IN_PROGRESS` ticket moves it to `UNASSIGNED`, ot
 }
 ```
 
-**ApiError** 401. 403. 400 invalid body. 404 missing or invisible ticket. 400 unknown, inactive or CUSTOMER assignee (field assigneeId) or ticket is CLOSED.
+**ApiError** 401. 403. 400 invalid body. 404 missing or invisible ticket. 400 unknown, inactive or CUSTOMER assignee (field assigneeId). 409 ticket is CLOSED.
 
 </details>
 
@@ -545,7 +545,7 @@ Null unassigns; unassigning an `IN_PROGRESS` ticket moves it to `UNASSIGNED`, ot
 **Query** None.  
 **Body** body (required trimmed nonblank string, max 4000), internal (required boolean).
 
-Require `tickets.internalNotes` as well for internal=true. Set author from the caller and update parent updatedAt to the comment creation time. Public replies update the derived `chatWaitingState` but preserve the ticket lifecycle status. Reject writes to `CLOSED` tickets with 400.
+Require `tickets.internalNotes` as well for internal=true. Set author from the caller and update parent updatedAt to the comment creation time. Public replies update the derived `chatWaitingState` but preserve the ticket lifecycle status. Reject writes to `CLOSED` tickets with 409.
 
 **Success 201**
 
@@ -562,7 +562,7 @@ Require `tickets.internalNotes` as well for internal=true. Set author from the c
 }
 ```
 
-**ApiError** 401. 403. 400 invalid body. 404 missing or invisible ticket. 403 internal note without tickets.internalNotes. 400 ticket is CLOSED.
+**ApiError** 401. 403. 400 invalid body. 404 missing or invisible ticket. 403 internal note without tickets.internalNotes. 409 ticket is CLOSED.
 
 </details>
 

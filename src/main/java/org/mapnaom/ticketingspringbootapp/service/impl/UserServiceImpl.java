@@ -67,10 +67,10 @@ public class UserServiceImpl implements UserService {
         Customer customer = null;
         if (request.role() == Role.CUSTOMER) {
             if (request.customerId() == null) {
-                throw new InvalidFieldException("customerId", "مشتری الزامی است.");
+                throw new InvalidFieldException("customerId", "برای نقش مشتری باید یک مشتری انتخاب کنید.");
             }
             customer = customers.findById(request.customerId())
-                    .orElseThrow(() -> new InvalidFieldException("customerId", "شناسه واردشده معتبر نیست."));
+                    .orElseThrow(() -> new InvalidFieldException("customerId", "مشتری انتخاب‌شده یافت نشد."));
         }
         mapper.update(request, row);
         row.setPhone(phone);
@@ -88,9 +88,12 @@ public class UserServiceImpl implements UserService {
 
     @Override
     public void delete(AuthUser caller, long id) {
-        if (caller.id() == id) throw ServiceSupport.conflict();
+        if (caller.id() == id) throw ServiceSupport.conflict("نمی‌توانید حساب کاربری خود را حذف کنید.");
         var row = ServiceSupport.get(repository, id);
-        if (tickets.existsByCreatedByIdOrAssigneeId(id, id) || ticketComments.existsByAuthorId(id)) throw ServiceSupport.conflict();
+        if (tickets.existsByCreatedByIdOrAssigneeId(id, id)) {
+            throw ServiceSupport.conflict("این کاربر تیکت ثبت کرده یا تیکتی به او ارجاع شده است.");
+        }
+        if (ticketComments.existsByAuthorId(id)) throw ServiceSupport.conflict("این کاربر در تیکت‌ها پیام ثبت کرده است.");
         repository.delete(row);
         repository.flush();
     }

@@ -59,7 +59,9 @@ public class CategoryServiceImpl implements CategoryService {
     @Override
     public void delete(AuthUser caller, long id) {
         var row = ServiceSupport.get(repository, id);
-        if (tickets.existsByCategoryId(id)) throw ServiceSupport.conflict();
+        if (tickets.existsByCategoryId(id)) {
+            throw ServiceSupport.conflict("برای این دسته‌بندی تیکت ثبت شده است.");
+        }
         repository.delete(row);
         repository.flush();
     }

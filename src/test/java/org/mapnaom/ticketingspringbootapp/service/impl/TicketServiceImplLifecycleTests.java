@@ -214,11 +214,11 @@ class TicketServiceImplLifecycleTests {
         Ticket resolved = ticket(1L, TicketStatus.RESOLVED);
         lock(resolved);
         AuthUser expert = caller(Role.EXPERT, PermissionKey.TICKETS_VIEW_ALL, PermissionKey.TICKETS_CHANGE_STATUS);
-        expectStatus(assertThrows(ResponseStatusException.class, () -> service.resolve(expert, 1L)), HttpStatus.BAD_REQUEST);
+        expectStatus(assertThrows(ResponseStatusException.class, () -> service.resolve(expert, 1L)), HttpStatus.CONFLICT);
 
         Ticket closed = ticket(2L, TicketStatus.CLOSED);
         lock(closed);
-        expectStatus(assertThrows(ResponseStatusException.class, () -> service.resolve(expert, 2L)), HttpStatus.BAD_REQUEST);
+        expectStatus(assertThrows(ResponseStatusException.class, () -> service.resolve(expert, 2L)), HttpStatus.CONFLICT);
         assertEquals(TicketStatus.CLOSED, closed.getStatus());
     }
 
@@ -236,7 +236,7 @@ class TicketServiceImplLifecycleTests {
         service.close(expert, 1L);
         assertEquals(TicketStatus.CLOSED, ticket.getStatus());
 
-        expectStatus(assertThrows(ResponseStatusException.class, () -> service.close(expert, 1L)), HttpStatus.BAD_REQUEST);
+        expectStatus(assertThrows(ResponseStatusException.class, () -> service.close(expert, 1L)), HttpStatus.CONFLICT);
         assertEquals(TicketStatus.CLOSED, ticket.getStatus());
     }
 
@@ -254,7 +254,7 @@ class TicketServiceImplLifecycleTests {
                 () -> service.resolve(caller, 1L),
                 () -> service.close(caller, 1L),
                 () -> service.addComment(caller, 1L, new CommentRequest("hello", false), List.of()))) {
-            expectStatus(assertThrows(ResponseStatusException.class, write::run), HttpStatus.BAD_REQUEST);
+            expectStatus(assertThrows(ResponseStatusException.class, write::run), HttpStatus.CONFLICT);
         }
         assertEquals(TicketStatus.CLOSED, ticket.getStatus());
         verify(tickets, never()).flush();

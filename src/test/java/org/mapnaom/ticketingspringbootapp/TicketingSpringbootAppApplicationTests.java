@@ -219,13 +219,15 @@ class TicketingSpringbootAppApplicationTests {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("CLOSED"));
         api.perform(post("/api/tickets/{id}/comments", id).header("Authorization", admin)
                         .contentType("application/json").content("{\"body\":\"late\",\"internal\":false}"))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value("ثبت پیام تیکت انجام نشد، چون این تیکت قبلاً بسته شده است."));
     }
 
     @Test
     void errorsHaveConsistentShapeAndInactiveAccountsLoseAccess() throws Exception {
         api.perform(get("/api/users")).andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.path").value("/users"));
+                .andExpect(jsonPath("$.path").value("/users"))
+                .andExpect(jsonPath("$.message").value("برای مشاهده فهرست کاربران ابتدا وارد سامانه شوید."));
         String token = login("CUSTOMER", 11L);
         api.perform(post("/api/tickets").header("Authorization", token).contentType("application/json").content("{}"))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.message").isString());
@@ -408,7 +410,8 @@ class TicketingSpringbootAppApplicationTests {
     void deletionAndRelationshipGuards() throws Exception {
         String admin = login("ADMIN", null);
         long adminId = db.queryForObject("SELECT id FROM users WHERE role='ADMIN'", Long.class);
-        api.perform(delete("/api/users/" + adminId).header("Authorization", admin)).andExpect(status().isConflict());
+        api.perform(delete("/api/users/" + adminId).header("Authorization", admin)).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value("حذف کاربر انجام نشد، چون نمی‌توانید حساب کاربری خود را حذف کنید."));
         String owner = login("CUSTOMER", 1L);
         long ownerId = db.queryForObject("SELECT id FROM users WHERE customer_id=1", Long.class);
         api.perform(delete("/api/customers/1").header("Authorization", admin)).andExpect(status().isConflict());

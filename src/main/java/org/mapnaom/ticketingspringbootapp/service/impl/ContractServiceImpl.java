@@ -1,6 +1,7 @@
 package org.mapnaom.ticketingspringbootapp.service.impl;
 
 import org.mapnaom.ticketingspringbootapp.service.ContractService;
+import org.mapnaom.ticketingspringbootapp.service.InvalidFieldException;
 import org.mapnaom.ticketingspringbootapp.dto.auth.AuthUser;
 import lombok.RequiredArgsConstructor;
 import org.mapnaom.ticketingspringbootapp.repository.TicketRepository;
@@ -64,10 +65,12 @@ public class ContractServiceImpl implements ContractService {
     private ContractDto save(Contract row, ContractRequest request, MultipartFile scan) {
         ServiceSupport.requireUnique(repository.idByCode(request.code().strip()), row.getId(), "code");
         if (row.getId() != null && row.getCustomer().getId() != request.customerId() && tickets.existsByContractId(row.getId())) {
-            throw ServiceSupport.conflict();
+            throw ServiceSupport.conflict("برای این قرارداد تیکت ثبت شده و تغییر مشتری آن مجاز نیست.");
         }
-        if (request.endDate().isBefore(request.startDate())) throw ServiceSupport.invalid("تاریخ پایان نمی‌تواند قبل از تاریخ شروع باشد.");
-        row.setCustomer(ServiceSupport.reference(customers, request.customerId()));
+        if (request.endDate().isBefore(request.startDate())) {
+            throw new InvalidFieldException("endDate", "تاریخ پایان نمی‌تواند قبل از تاریخ شروع باشد.");
+        }
+        row.setCustomer(ServiceSupport.reference(customers, request.customerId(), "customerId"));
         mapper.update(request, row);
         Contract saved = repository.saveAndFlush(row);
         if (scan != null) saved.setScanFilename(scans.store(saved, scan));
@@ -77,7 +80,9 @@ public class ContractServiceImpl implements ContractService {
     @Override
     public void delete(AuthUser caller, long id) {
         var row = ServiceSupport.get(repository, id);
-        if (tickets.existsByContractId(id)) throw ServiceSupport.conflict();
+        if (tickets.existsByContractId(id)) {
+            throw ServiceSupport.conflict("برای این قرارداد تیکت ثبت شده است.");
+        }
         repository.delete(row);
         repository.flush();
     }

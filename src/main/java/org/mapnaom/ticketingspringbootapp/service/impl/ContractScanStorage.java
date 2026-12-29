@@ -17,6 +17,8 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
+import org.mapnaom.ticketingspringbootapp.service.BusinessException;
+import org.mapnaom.ticketingspringbootapp.service.InvalidFieldException;
 import org.springframework.web.server.ResponseStatusException;
 
 @Component
@@ -42,10 +44,10 @@ class ContractScanStorage {
 
     String store(Contract contract, MultipartFile scan) {
         if (scan.getSize() > LIMIT) {
-            throw new ResponseStatusException(HttpStatus.CONTENT_TOO_LARGE, "حجم فایل بیشتر از حد مجاز است.");
+            throw new BusinessException(HttpStatus.CONTENT_TOO_LARGE, "حجم اسکن قرارداد بیش از ۱۰ مگابایت است.");
         }
         if (scan.isEmpty()) {
-            throw ServiceSupport.invalid("اسکن نباید خالی یا بیشتر از ۱۰ مگابایت باشد.");
+            throw new InvalidFieldException("scan", "فایل اسکن قرارداد خالی است.");
         }
         try {
             byte[] bytes = scan.getBytes();
@@ -73,7 +75,7 @@ class ContractScanStorage {
             return filename;
         } catch (IOException failure) {
             log.error("Cannot store scan for contract {}", contract.getId(), failure);
-            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "ذخیره اسکن قرارداد انجام نشد.");
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Cannot store scan", failure);
         }
     }
 
@@ -88,7 +90,7 @@ class ContractScanStorage {
         if (name.endsWith(".jpg") && (unspecified || "image/jpeg".equalsIgnoreCase(mime))
                 && bytes.length >= 5 && bytes[0] == -1 && bytes[1] == (byte) 0xd8 && bytes[2] == -1
                 && bytes[bytes.length - 2] == -1 && bytes[bytes.length - 1] == (byte) 0xd9 && validJpeg(bytes)) return ".jpg";
-        throw ServiceSupport.invalid("اسکن قرارداد باید فایل PDF یا JPG معتبر باشد.");
+        throw new InvalidFieldException("scan", "اسکن قرارداد باید یک فایل معتبر پی‌دی‌اف یا جی‌پی‌جی باشد.");
     }
 
     private boolean validPdf(byte[] bytes) {

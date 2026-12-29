@@ -22,6 +22,7 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.mapnaom.ticketingspringbootapp.dto.common.ApiError;
+import org.mapnaom.ticketingspringbootapp.controller.ApiOperation;
 import java.time.Instant;
 import org.springframework.http.HttpStatus;
 import jakarta.servlet.http.HttpServletRequest;
@@ -133,9 +134,8 @@ public class ApiSecurity {
                          HttpStatus status) throws IOException {
         response.setStatus(status.value());
         response.setContentType("application/json");
-        String path = request.getRequestURI().substring(request.getContextPath().length() + 4);
-        String message = status == HttpStatus.UNAUTHORIZED ? "احراز هویت ناموفق بود." : "شما مجاز به انجام این عملیات نیستید.";
+        ApiOperation operation = ApiOperation.from(request);
         json.writeValue(response.getOutputStream(), new ApiError(Instant.now(), status.value(), status.getReasonPhrase(),
-                message, path, null));
+                operation.accessMessage(status), operation.path(), null));
     }
 }

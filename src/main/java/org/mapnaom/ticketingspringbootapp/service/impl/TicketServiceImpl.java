@@ -19,7 +19,8 @@ import org.mapnaom.ticketingspringbootapp.notification.TicketReplyCreatedEvent;
 import org.springframework.context.ApplicationEventPublisher;
 import java.time.*;
 import java.util.*;
-import org.springframework.web.server.ResponseStatusException;
+import org.mapnaom.ticketingspringbootapp.service.BusinessException;
+import org.mapnaom.ticketingspringbootapp.service.InvalidFieldException;
 import org.springframework.http.HttpStatus;
 
 @Service
@@ -83,9 +84,9 @@ public class TicketServiceImpl implements TicketService {
 
     private User assignee(Long id) {
         if (id == null) return null;
-        if (id <= 0) throw ServiceSupport.invalid("شناسه کاربر معتبر نیست.");
+        if (id <= 0) throw new InvalidFieldException("assigneeId", "شناسه کاربر معتبر نیست.");
         return users.lockById(id).filter(u -> u.isActive() && u.getRole() != Role.CUSTOMER)
-                .orElseThrow(() -> ServiceSupport.invalid("کاربر انتخاب‌شده قابل ارجاع نیست."));
+                .orElseThrow(() -> new InvalidFieldException("assigneeId", "مسئول تیکت باید کاربر فعال واحد پشتیبانی باشد."));
     }
 
     private static Long userId(User user) {
@@ -116,24 +117,24 @@ public class TicketServiceImpl implements TicketService {
 
     private static void requireMutable(Ticket ticket) {
         if (ticket.getStatus() == TicketStatus.CLOSED) {
-            throw ServiceSupport.invalid("تیکت بسته‌شده قابل تغییر نیست.");
+            throw ServiceSupport.conflict("این تیکت قبلاً بسته شده است.");
         }
     }
 
     private static void requireSupportAgent(AuthUser caller) {
         if (caller.role() == Role.CUSTOMER || !ServiceSupport.has(caller, PermissionKey.TICKETS_CHANGE_STATUS)) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "شما مجاز به انجام این عملیات نیستید.");
+            throw new BusinessException(HttpStatus.FORBIDDEN, "مجوز تغییر وضعیت تیکت را ندارید.");
         }
     }
 
     private void edit(AuthUser caller, Ticket ticket, TicketRequest request) {
         long customerId = caller.customerId() == null ? request.customerId() : caller.customerId();
-        if (customerId <= 0) throw ServiceSupport.invalid("شناسه مشتری معتبر نیست.");
-        ticket.setCustomer(ServiceSupport.reference(customers, customerId));
-        ticket.setCategory(ServiceSupport.reference(categories, request.categoryId()));
+        if (customerId <= 0) throw new InvalidFieldException("customerId", "شناسه مشتری معتبر نیست.");
+        ticket.setCustomer(ServiceSupport.reference(customers, customerId, "customerId"));
+        ticket.setCategory(ServiceSupport.reference(categories, request.categoryId(), "categoryId"));
         Contract contract = request.contractId() == null ? null : contracts.lockById(request.contractId())
-                .orElseThrow(() -> ServiceSupport.invalid("شناسه واردشده معتبر نیست."));
-        if (contract != null && contract.getCustomer().getId() != customerId) throw ServiceSupport.invalid("قرارداد متعلق به مشتری نیست.");
+                .orElseThrow(() -> new InvalidFieldException("contractId", "قرارداد انتخاب‌شده یافت نشد."));
+        if (contract != null && contract.getCustomer().getId() != customerId) throw new InvalidFieldException("contractId", "قرارداد انتخاب‌شده متعلق به این مشتری نیست.");
         ticket.setContract(contract);
         if (ServiceSupport.has(caller, PermissionKey.TICKETS_ASSIGN)) {
             User nextAssignee = assignee(request.assigneeId());
@@ -157,7 +158,7 @@ public class TicketServiceImpl implements TicketService {
     public TicketDetail create(AuthUser caller, TicketRequest request) {
         Ticket ticket = new Ticket();
         edit(caller, ticket, request);
-        ticket.setCreatedBy(ServiceSupport.reference(users, caller.id()));
+        ticket.setCreatedBy(ServiceSupport.reference(users, caller.id(), "userId"));
         ticket.setStatus(initialStatus(caller.role(), ticket.getAssignee() != null));
         // The identity is assigned by PostgreSQL on insert. Replace this value in the same transaction.
         String temporaryCode;
@@ -167,7 +168,8 @@ public class TicketServiceImpl implements TicketService {
         ticket.setCode(temporaryCode);
         tickets.saveAndFlush(ticket);
         String code = "TKT-" + (1000L + ticket.getId());
-        if (code.length() > 20 || tickets.existsByCode(code)) throw ServiceSupport.conflict();
+        if (code.length() > 20) throw ServiceSupport.conflict("کد تولیدشده برای تیکت بیش از حد طولانی است.");
+        if (tickets.existsByCode(code)) throw ServiceSupport.conflict("کد تیکت قبلاً ثبت شده است.");
         ticket.setCode(code);
         tickets.flush();
         return detail(caller, ticket);
@@ -204,7 +206,7 @@ public class TicketServiceImpl implements TicketService {
         requireSupportAgent(caller);
         Ticket ticket = load(caller, id, true);
         requireMutable(ticket);
-        if (!canResolve(ticket.getStatus())) throw ServiceSupport.invalid("تغییر وضعیت انتخاب‌شده مجاز نیست.");
+        if (!canResolve(ticket.getStatus())) throw ServiceSupport.conflict("این تیکت قبلاً حل شده است.");
         ticket.setStatus(TicketStatus.RESOLVED);
         ticket.setResolvedAt(Instant.now());
         touch(ticket);
@@ -217,7 +219,7 @@ public class TicketServiceImpl implements TicketService {
         requireSupportAgent(caller);
         Ticket ticket = load(caller, id, true);
         requireMutable(ticket);
-        if (!canClose(ticket.getStatus())) throw ServiceSupport.invalid("تغییر وضعیت انتخاب‌شده مجاز نیست.");
+        if (!canClose(ticket.getStatus())) throw ServiceSupport.conflict("این تیکت قبلاً بسته شده است.");
         ticket.setStatus(TicketStatus.CLOSED);
         touch(ticket);
         tickets.flush();
@@ -263,14 +265,17 @@ public class TicketServiceImpl implements TicketService {
         Ticket ticket = load(caller, id, true);
         requireMutable(ticket);
         if (request.internal() && !ServiceSupport.has(caller, PermissionKey.TICKETS_INTERNAL_NOTES)) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "شما مجاز به انجام این عملیات نیستید.");
+            throw new BusinessException(HttpStatus.FORBIDDEN, "مجوز ثبت یادداشت داخلی را ندارید.");
         }
-        if (files.size() > 5 || files.stream().anyMatch(file -> file.getSize() > 10L * 1024 * 1024)) {
-            throw new ResponseStatusException(HttpStatus.CONTENT_TOO_LARGE, "حداکثر پنج فایل و ده مگابایت برای هر فایل مجاز است.");
+        if (files.size() > 5) {
+            throw new BusinessException(HttpStatus.CONTENT_TOO_LARGE, "ارسال بیش از پنج فایل مجاز نیست.");
+        }
+        if (files.stream().anyMatch(file -> file.getSize() > 10L * 1024 * 1024)) {
+            throw new BusinessException(HttpStatus.CONTENT_TOO_LARGE, "حجم یکی از پیوست‌ها بیش از ۱۰ مگابایت است.");
         }
         TicketComment comment = new TicketComment();
         comment.setTicket(ticket);
-        comment.setAuthor(ServiceSupport.reference(users, caller.id()));
+        comment.setAuthor(ServiceSupport.reference(users, caller.id(), "userId"));
         comment.setAuthorRole(caller.role());
         comment.setAuthorName(caller.fullName());
         comment.setInternal(request.internal());
@@ -283,7 +288,7 @@ public class TicketServiceImpl implements TicketService {
             String name = Objects.toString(file.getOriginalFilename(), "").replace('\\', '/');
             name = name.substring(name.lastIndexOf('/') + 1).strip();
             if (name.isBlank() || name.length() > 255 || name.chars().anyMatch(Character::isISOControl)) {
-                throw ServiceSupport.invalid("نام فایل معتبر نیست.");
+                throw new InvalidFieldException("files", "نام فایل پیوست معتبر نیست.");
             }
             saved.add(attachments.save(comment.getId(), name, file));
         }

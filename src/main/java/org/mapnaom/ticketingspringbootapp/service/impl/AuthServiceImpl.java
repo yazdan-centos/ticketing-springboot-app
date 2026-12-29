@@ -11,7 +11,7 @@ import org.mapnaom.ticketingspringbootapp.repository.UserRepository;
 import org.mapnaom.ticketingspringbootapp.service.PermissionService;
 import java.time.Instant;
 import org.springframework.http.HttpStatus;
-import org.springframework.web.server.ResponseStatusException;
+import org.mapnaom.ticketingspringbootapp.service.BusinessException;
 import io.jsonwebtoken.Jwts;
 import java.util.Date;
 import javax.crypto.SecretKey;
@@ -36,19 +36,19 @@ public class AuthServiceImpl implements AuthService {
         String username = request.username().strip();
         org.springframework.security.core.Authentication authenticated;
         if (request.password().getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 72) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "نام کاربری یا گذرواژه نادرست است.");
+            throw new BusinessException(HttpStatus.UNAUTHORIZED, "نام کاربری یا گذرواژه نادرست است.");
         }
         try {
             authenticated = loginManager.authenticate(UsernamePasswordAuthenticationToken.unauthenticated(username, request.password()));
         } catch (BadCredentialsException ex) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "نام کاربری یا گذرواژه نادرست است.");
+            throw new BusinessException(HttpStatus.UNAUTHORIZED, "نام کاربری یا گذرواژه نادرست است.");
         } catch (DisabledException ex) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "حساب کاربری غیرفعال است.");
+            throw new BusinessException(HttpStatus.FORBIDDEN, "حساب کاربری غیرفعال است.");
         }
         var identity = (org.mapnaom.ticketingspringbootapp.config.LoginPrincipal) authenticated.getPrincipal();
         User user = users.lockById(identity.id())
                 .filter(row -> row.isActive() && row.getVersion() == identity.version())
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "احراز هویت ناموفق بود."));
+                .orElseThrow(() -> new BusinessException(HttpStatus.UNAUTHORIZED, "احراز هویت ناموفق بود."));
         Instant now = Instant.now();
         String token = Jwts.builder().subject(user.getId().toString()).issuedAt(Date.from(now))
                 .expiration(Date.from(now.plusSeconds(LIFETIME_SECONDS))).signWith(jwtKey, Jwts.SIG.HS256).compact();

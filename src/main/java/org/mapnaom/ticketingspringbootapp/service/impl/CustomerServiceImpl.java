@@ -61,7 +61,9 @@ public class CustomerServiceImpl implements CustomerService {
     @Override
     public void delete(AuthUser caller, long id) {
         var row = ServiceSupport.get(repository, id);
-        if (contracts.existsByCustomerId(id) || users.existsByCustomerId(id) || tickets.existsByCustomerId(id)) throw ServiceSupport.conflict();
+        if (contracts.existsByCustomerId(id)) throw ServiceSupport.conflict("برای این مشتری قرارداد ثبت شده است.");
+        if (users.existsByCustomerId(id)) throw ServiceSupport.conflict("این مشتری حساب کاربری دارد.");
+        if (tickets.existsByCustomerId(id)) throw ServiceSupport.conflict("برای این مشتری تیکت ثبت شده است.");
         repository.delete(row);
         repository.flush();
     }
